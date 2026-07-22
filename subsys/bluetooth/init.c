@@ -29,6 +29,9 @@ static const uint32_t s_bt_stack_start_stop_timeout_ms = 10000;
 
 extern void nimble_discover_init(void);
 extern void nimble_gattc_op_queue_init(void);
+#ifdef CONFIG_MINIMED_SAKE_SPIKE
+extern int minimed_sake_service_init(void);
+#endif
 
 #if NIMBLE_CFG_CONTROLLER
 static struct pbl_thread s_ll_thread;
@@ -185,6 +188,10 @@ bool pbl_bt_start(struct pbl_bt_config *config) {
     s_driver_state = DriverStateStopped;
     return false;
   }
+
+#ifdef CONFIG_MINIMED_SAKE_SPIKE
+  minimed_sake_service_init();
+#endif
 
   ble_hs_sched_start();
   f_rc = (pbl_sem_take(&s_host_started, PBL_MSEC(s_bt_stack_start_stop_timeout_ms)) == 0);
