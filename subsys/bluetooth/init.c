@@ -29,7 +29,7 @@ static const uint32_t s_bt_stack_start_stop_timeout_ms = 10000;
 
 extern void nimble_discover_init(void);
 extern void nimble_gattc_op_queue_init(void);
-#ifdef CONFIG_MINIMED_SAKE_SPIKE
+#ifdef CONFIG_MINIMED_SAKE
 extern int minimed_sake_service_init(void);
 #endif
 
@@ -189,7 +189,7 @@ bool pbl_bt_start(struct pbl_bt_config *config) {
     return false;
   }
 
-#ifdef CONFIG_MINIMED_SAKE_SPIKE
+#ifdef CONFIG_MINIMED_SAKE
   minimed_sake_service_init();
 #endif
 
