@@ -12,6 +12,13 @@ struct pbl_pp_session *app_session_get_current(void) {
   if (md == nullptr) {
     return nullptr;
   }
+#ifdef CONFIG_MINIMED_SAKE
+  // A session claimed by the app (the MiniMed loopback) wins over the allow_js system pick.
+  struct pbl_pp_session *claimed = pbl_pp_session_get_app(&md->uuid);
+  if (claimed != nullptr) {
+    return claimed;
+  }
+#endif
   if (md->allow_js) {
     return pbl_pp_session_get_system();
   }
