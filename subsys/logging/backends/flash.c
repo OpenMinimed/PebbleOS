@@ -17,6 +17,9 @@
 #include <pbl/util/shared_cbuf.h>
 
 #include <logging/logging_private.h>
+#ifdef CONFIG_MINIMED_SAKE
+#include <process_management/app_manager.h>
+#endif
 
 static struct pbl_shared_cbuf s_buffer;
 static struct pbl_shared_cbuf_client s_buffer_client;
@@ -175,11 +178,25 @@ static bool write_buffer_locking(const LogBinaryMessage *header, const char *tex
 
 static void prv_backend_process(const struct pbl_log_backend *backend,
                                 const struct pbl_log_msg *msg) {
-  // App messages are not stored, and storing needs the scheduler.
-  if (msg->app_uuid || (msg->flags & PBL_LOG_MSG_FAULT) || pbl_irq_is_locked() ||
-      mcu_state_is_isr() || pbl_sched_is_locked()) {
+  // Storing needs the scheduler.
+  if ((msg->flags & PBL_LOG_MSG_FAULT) || pbl_irq_is_locked() || mcu_state_is_isr() ||
+      pbl_sched_is_locked()) {
     return;
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  // Keep app lines, tagged WF: or APP: in the filename field.
+  const char *tag = "";
+  if (msg->app_uuid) {
+    const PebbleProcessMd *md = app_manager_get_current_app_md();
+    tag = (md && md->process_type == ProcessTypeWatchface) ? "WF:" : "APP:";
+  }
+#else
+  // App messages are not stored.
+  if (msg->app_uuid) {
+    return;
+  }
+#endif
 
   LogBinaryMessage header = {
     .timestamp = pbl_cpu_to_be32(msg->timestamp),
@@ -187,7 +204,14 @@ static void prv_backend_process(const struct pbl_log_backend *backend,
     .message_length = msg->text_len,
     .line_number = pbl_cpu_to_be16(msg->line),
   };
+#ifdef CONFIG_MINIMED_SAKE
+  const size_t tag_len = strlen(tag);
+  memcpy(header.filename, tag, tag_len);
+  strncpy(header.filename + tag_len, msg->file, sizeof(header.filename) - tag_len);
+  header.filename[sizeof(header.filename) - 1] = '\0';
+#else
   strncpy(header.filename, msg->file, sizeof(header.filename));
+#endif
 
   write_buffer_locking(&header, msg->text, msg->flags & PBL_LOG_MSG_ASYNC);
 }
