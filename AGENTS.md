@@ -6,9 +6,8 @@ PebbleOS is the operating system running on Pebble smartwatches.
 
 - `docs`: project documentation
 - `drivers`: hardware drivers
-- `pebble`: the Pebble application, the watch firmware built on PebbleOS
+- `fw`: firmware source
 - `resources`: firmware resources (icons, fonts, etc.)
-- `samples`: other applications built on PebbleOS, e.g. `hello_world`
 - `sdk`: application SDK generation files
 - `subsys`: OS subsystems, e.g. logging
 - `tests`: tests
@@ -24,13 +23,12 @@ PebbleOS is the operating system running on Pebble smartwatches.
 ## Documentation
 
 Contributor documentation lives in `docs/` (published at
-https://pebbleos.readthedocs.io). Prefer pointing to or extending those
-pages over duplicating knowledge here: `docs/community/contributing.md`
-(DCO, commit and AI-usage rules), `docs/pbl/` (the `pbl`
-CLI, one page per command, and `extending.md` for how to extend it),
-`docs/sdk/exporting.md` (SDK export machinery),
-`docs/development/emulation/emulator.md` (emulator workflow),
-`docs/development/tests/integration.md` (pytest suite on QEMU and devices).
+https://pebbleos-core.readthedocs.io). Prefer pointing to or extending those
+pages over duplicating knowledge here: `docs/development/contributing.md`
+(DCO, commit and AI-usage rules), `docs/development/pbl.md` (the `pbl`
+CLI, and how to extend it), `docs/development/sdk_export.md` (SDK export
+machinery), `docs/development/qemu.md` (emulator workflow),
+`docs/development/integration_tests.md` (pytest suite on QEMU and devices).
 
 ## Code style
 
@@ -62,20 +60,6 @@ CLI, one page per command, and `extending.md` for how to extend it),
 - Build firmware: `pbl build`
 - Run tests: `pbl test`
 
-## Hardware on this host
-
-- `pbl lab --json` lists the watches, power supplies and dongles wired to
-  this host (from its lab file), whether their ports are there, which one
-  runs the build, and which session holds each port. Check it instead of
-  guessing serial ports; device commands take their ports from it.
-- `pbl power on` powers the build's watch from its lab supply and keeps it
-  powered in the background until `pbl power off`; meanwhile
-  `pbl power measure --json`, or `start`/`stop` around other work, measure
-  its current. Power it off when done: it blocks itest on that watch. See
-  `docs/pbl/power.md`.
-- A port held by another session is in use: wait, with `--wait [SECONDS]` on
-  the command, or ask, never kill the holder. See `docs/pbl/lab.md`.
-
 ## Submodules in agent workspaces
 
 The submodules are large. In disposable or isolated agent workspaces, do not
@@ -97,7 +81,7 @@ from another workspace because that breaks workspace isolation.
 Exposing a function to third-party apps requires three coordinated changes
 (applib wrapper + syscall, `exported_symbols.json` registration, SDK
 revision bump) — the firmware build alone won't surface it to apps. Follow
-`docs/sdk/exporting.md` whenever an `applib/` function should
+`docs/development/sdk_export.md` whenever an `applib/` function should
 become callable from user apps.
 
 ## Git rules
@@ -105,13 +89,11 @@ become callable from user apps.
 Main rules:
 
 - Commit using `-s` git option, so commits have `Signed-Off-By`
-- Always add an `Assisted-by: LLM` trailer; never name the model, tool or vendor
-  (no `Co-Authored-By` lines)
+- Always indicate commit is co-authored by the current AI model
 - Commit in small chunks, trying to preserve bisectability
 - Commit format is `area: short description`, with longer description in the
   body if necessary
 - Run `gitlint` on every commit to verify rules are followed
-- Follow the pull request and AI rules in `docs/community/contributing.md`
 
 Others:
 
@@ -177,7 +159,17 @@ inside them are relative to the repository root:
   (repacking, manifest edits) fails.
 - `asterix` is the tight one: its build turns the voice endpoint off
   (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`) and links the stand-ins in `fw/services/minimed/stubs/`
-  (`CONFIG_MINIMED_STUB_VOICE=y`) to fit the flash region.
+  (`CONFIG_MINIMED_STUB_VOICE`, on by itself in such a build) to fit the flash region.
+- `asterix` is tight on RAM too. The kernel heap is the RAM left after all statics and fixed
+  stacks, and an incoming call needs ~17 KB of it on top of ~15 KB idle use. The build fails when
+  the heap is below `HEAP_FLOOR` (33 000 B) and prints its size on every build. Treat each new
+  static buffer, table or stack as coming out of that heap: prefer small types, one copy of a
+  buffer, and transient allocations, and say what a change costs in RAM. Don't lower the floor to
+  get a build through. The asterix build turns the predictor off by default for this reason
+  (~3.7 KB). Background in `.agents/PROGRESS.md` ("Kernel heap and incoming calls").
+- Extra Kconfig settings go on the build script's command line, e.g.
+  `./minimed-build.sh -t obelix -DCONFIG_MINIMED_PREDICTOR=n <desc>`. The build's `.config` is
+  saved next to the `.pbz`, so the build stays traceable without committing the flags.
 - Quick compile check without bundling: `just build [build-asterix|build-pt2-slot0]` runs
   `pbl build` in the same image against a directory `minimed-build.sh` already configured.
 - Host tests for `core/` (no watch, no ARM toolchain): `make -C tools/minimed_sake_hosttest run`.
@@ -262,6 +254,8 @@ again; a refused connection on port 9000 means that.
   dump read on the watch, so the next crash gets a fresh one. Decode with
   `tools/analyze_coredump.py <elf> <core>`, using the archived ELF whose build ID matches the core
   (`arm-none-eabi-readelf -n <elf>`); the dump can be from an older build than the running one.
+  The host has neither `construct` nor an ARM GDB, so run `tools/readcore.py` and
+  `arm-none-eabi-gdb` (`/opt/pebbleos-sdk/arm-none-eabi/bin`) inside `pebbleos-minimed:v10`.
 - The on-watch log (MiniMed app) shows the last few `minimed_sake_log` lines without a phone.
 
 ### Watchface (separate repo)
@@ -281,18 +275,23 @@ outside the reserved ranges.
 - `fw/services/minimed/`: the firmware service.
   - `minimed_task.c`: the dedicated `PebbleTask_Minimed` (priority 1, deliberately not under the
     task watchdog), its event queue and timers.
-  - `minimed_session.c`: the pump session (exchange serialiser, setup chain, backfill, models,
-    alerts). Event-driven; never calls NimBLE.
+  - `minimed_session.c`: the pump session (exchange serialiser, setup chain, backfill, alerts,
+    reminders). Event-driven; never calls NimBLE.
+  - `minimed_forecast.c` and `minimed_hypo_check.c`: the 30-minute forecast and the hypo model,
+    fed by the session. Each can be compiled out (`CONFIG_MINIMED_PREDICTOR`,
+    `CONFIG_MINIMED_HYPO`, in `fw/services/minimed/Kconfig`); the session then calls empty
+    inline stand-ins from their headers. Total IOB's basal part (`core/minimed_basal_iob.c`) does
+    not depend on either.
   - `minimed_transport.h`: GATT client ops on named characteristics, results posted as events.
     Mirrors the SDK's `ble_client_*` API on purpose.
   - `minimed_sake_sender.c`: the watchface sink (loopback CommSession, one push per completed op).
-  - `minimed_settings.c`: user settings set from the watchface's Clay page.
+  - `minimed_settings.c`: user settings, set in the MiniMed app's menu.
 - `subsys/bluetooth/`: only what needs NimBLE. `minimed_transport_nimble.c` (the transport),
   `minimed_sake_service.c` (SAKE GATT server, handshake, advertising payload, pairing window),
   hooks in `advert.c`, `init.c`, `nimble_store.c`. On radio-less boards (`CONFIG_BT_HCI_FAKE`,
   i.e. QEMU) `minimed_fake_pump.c` replaces the transport and the cipher.
-- `fw/popups/minimed_*` and `fw/apps/system/minimed_sake_app.c`: mode toggle, on-watch log, alert
-  popups.
+- `fw/popups/minimed_*` and `fw/apps/system/minimed_sake_app.c`: the MiniMed app's menu (log,
+  mode, settings, forget pump) and the alert popups.
 - `fw/services/minimed/stubs/`: link stand-ins for upstream code a MiniMed build leaves out, each
   behind its own `CONFIG_MINIMED_STUB_*` flag; the stubbed files themselves stay untouched. Today
   only voice (`CONFIG_MINIMED_STUB_VOICE`), which asterix needs to fit its flash.
