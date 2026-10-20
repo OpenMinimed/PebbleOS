@@ -172,7 +172,8 @@ commands. Quick facts kept here:
   the Python requirements and SDL2; see `tools/minimed/Dockerfile`). `minimed-build.sh` wraps the
   whole invocation and takes the target: `-t asterix`, `-t obelix` or `-t getafix`.
 - Everything is behind Kconfig `CONFIG_MINIMED_SAKE`; boots NORMAL (ordinary Pebble).
-  MiniMed app: SELECT = NORMAL⇄DUAL, DOWN = forget pump, Back = exit.
+  MiniMed app: a menu with Log, Mode (NORMAL⇄DUAL and the pump link state), Pump alerts, the
+  reminders, the forecast toggles and Forget pump.
 - Crypto changes: run `tools/minimed_sake_hosttest/` (`make run`) before reflashing.
 
 ### PT2 (obelix) port — verified build recipe
@@ -376,6 +377,22 @@ and the phone-bond loop are in [`CONNECTIVITY.md`](CONNECTIVITY.md).
   This was caught by review in v36 before flashing (it would have frozen the watch on opening
   Settings → Bluetooth). Do per-bond lookups in a **second pass** after the iteration returns;
   `prv_add_ble_remotes` in `settings/bluetooth.c` is the worked example.
+- **Kernel heap and incoming calls (asterix).** The kernel heap gets the RAM left after all
+  statics (`fw/linker/sections/kernel-ram.ld`). The incoming-call UI loads its animated icon
+  (`TIMELINE_RESOURCE_INCOMING_PHONE_CALL`, 13 617 B) in one block, after ~3 KB of other call
+  allocations, so it needs a largest free block of ~16.8 KB. Idle use is ~15 KB. On 2026-10-18/19
+  every call rebooted the watch (`CROAK OOM: Failed to alloc 13617 bytes`); the phone re-sent the
+  ringing call after each reboot, and three in a row dropped the watch to recovery. Fixed on
+  `minimed/ram-trim` (MiniMed task stack 2 KB when the predictor is off, one SAKE log buffer,
+  int16 backfill mg/dL): heap 31 424 -> 34 272 B, `max_free` 18 852 B after a call. Guards: the
+  build's `HEAP_FLOOR` (33 000 B) and a heap-log warning when `max_free` is below 16 800 B.
+  Measured stack peaks (25 min with reconnects and a backfill, predictor off): MiniMed task 1028 B,
+  NimBLE host 1312 B of 5000.
+  Phone reconnects fragment the heap by 1-2.6 KB (instrumented coredump, 2026-10-20): the stock
+  GATT discovery keeps the phone's services in long-lived blocks (`gatt_client_discovery.c:130`)
+  placed above transient send buffers (`default_kernel_sender.c`), which leave holes when freed.
+  Not MiniMed code. `minimed/ram-trim-2` added margin for it: 3 h of graph on asterix
+  (`CONFIG_MINIMED_GRAPH_MAX_HOURS`) and 48 B alert bodies without the hypo model, heap 36 736 B.
 - clangd floods the MiniMed files with false errors (missing NimBLE include paths). Trust `pbl build`.
 - Don't `docker system prune` without asking (~100GB of other images on this machine).
 
