@@ -212,12 +212,23 @@ static void os_callout_timer_cb(void *timer) {
   }
 }
 
+#define CALLOUT_INIT_COOKIE 0x434f5554u  // "COUT"
+
 void npl_pebble_callout_init(struct ble_npl_callout *co, struct ble_npl_eventq *evq,
                              ble_npl_event_fn *ev_cb, void *ev_arg) {
+  // NimBLE re-inits its static callouts on every host start. Reuse the timer, or each restart
+  // leaks a TaskTimer slot: https://github.com/coredevices/PebbleOS/issues/2994
+  TimerID handle = TIMER_INVALID_ID;
+  if (co->init_cookie == CALLOUT_INIT_COOKIE && co->handle != TIMER_INVALID_ID) {
+    handle = co->handle;
+    new_timer_stop(handle);
+  }
+
   memset(co, 0, sizeof(*co));
 
-  co->handle = new_timer_create();
+  co->handle = (handle != TIMER_INVALID_ID) ? handle : new_timer_create();
   PBL_ASSERTN(co->handle != TIMER_INVALID_ID);
+  co->init_cookie = CALLOUT_INIT_COOKIE;
   co->evq = evq;
   co->ticks = 0;
   co->update_ev.queued = false;

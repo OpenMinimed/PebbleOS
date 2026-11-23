@@ -69,6 +69,9 @@ struct ble_npl_callout {
   struct ble_npl_eventq *evq;
   struct ble_npl_event ev;
   uint64_t ticks;
+
+  //! set once `handle` is owned, so a repeated init reuses it instead of leaking it
+  uint32_t init_cookie;
 };
 
 struct ble_npl_mutex {
