@@ -206,32 +206,6 @@ static void prv_send_next(struct pbl_pp_session *session) {
 static void prv_reset(struct pbl_pp_session *session) {
 }
 
-// Forward: defined below with the session lifecycle. prv_close re-opens the loopback after a phone
-// reconnect evicts it, which routes through this same mode callback.
-static void prv_set_mode_cb(void *ctx);
-
-// comm_session_open closes the *existing* system session when a new one connects
-// (last-system-session wins), via transport->close. The loopback's get_type is QEMU, which
-// prv_get_system_session treats as a last-resort system session, so a phone reconnect will call
-// this to evict us. It must actually close the session (and clear our pointer), or PPoGATT hits
-// "System session already exists and cannot be closed" and the phone loops connect/disconnect
-// forever.
-//
-// After the eviction the loopback is gone, so in DUAL mode the watchface would stop receiving data.
-// Re-open it once the phone's session is up: deferred to KernelMain so we don't race PPoGATT's own
-// comm_session_open (which is mid-flight and holds bt_lock when this runs).
-static void prv_close(struct pbl_pp_session *session) {
-  bt_lock();
-  if (s_session) {
-    pbl_pp_session_close(s_session);
-    s_session = NULL;
-  }
-  bt_unlock();
-  if (minimed_sake_get_mode() == MinimedSakeModeDual) {
-    launcher_task_add_callback(prv_set_mode_cb, (void *)1); // re-open the loopback
-  }
-}
-
 static void prv_set_responsiveness(struct pbl_pp_session *session, enum pbl_bt_consumer consumer,
                                               enum pbl_bt_response_time_state state,
                                               uint16_t max_period_secs,
@@ -276,7 +250,6 @@ static const struct pbl_pp_transport s_loopback_transport = {
   .priority = 0U,
   .shared = true,
   .send_next = prv_send_next,
-  .close = prv_close,
   .reset = prv_reset,
   .set_responsiveness = prv_set_responsiveness,
 };
@@ -574,9 +547,8 @@ static void prv_set_mode_cb(void *ctx) {
   }
   bt_lock();
   if (open && !s_session) {
-    // TransportDestinationApp (not Hybrid): a Hybrid loopback is a "system" session and would
-    // evict the real phone session on open (comm_session_open: last system session wins). In DUAL
-    // mode both sessions must coexist, so use an App destination, which skips the eviction.
+    // PBL_PP_DESTINATION_APP (not Hybrid): opening a system session closes the existing one, which
+    // would evict the real phone session. In DUAL mode both must coexist.
     s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_APP,
                                     &s_loopback_uuid);
     if (s_session) {
