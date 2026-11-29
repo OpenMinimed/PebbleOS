@@ -154,11 +154,11 @@ inside them are relative to the repository root:
   `build/...loghash.json`. Keep those: coredumps and flash logs from that build can only be
   decoded with them.
 - `obelix` and `getafix` must be release builds from a release-form tag, one bundle per slot; the
-  script moves `RELEASE_TAG` (default `v4.41.9`) to HEAD, then verifies release band 0x01 and a
+  script moves `RELEASE_TAG` (default `v4.47.9`) to HEAD, then verifies release band 0x01 and a
   version above the stock floor (v4.36.2). `.agents/TESTING.md` explains why every shortcut
   (repacking, manifest edits) fails.
 - `asterix` is the tight one: its build turns the voice endpoint off
-  (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`) and links the stand-ins in `fw/services/minimed/stubs/`
+  (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`) and links the stand-ins in `pebble/services/minimed/stubs/`
   (`CONFIG_MINIMED_STUB_VOICE`, on by itself in such a build) to fit the flash region.
 - `asterix` is tight on RAM too. The kernel heap is the RAM left after all statics and fixed
   stacks, and an incoming call needs ~17 KB of it on top of ~15 KB idle use. The build fails when
@@ -263,25 +263,25 @@ again; a refused connection on port 9000 means that.
 ### Watchface (separate repo)
 
 The companion watchface is `pebble-glucose-watchface` (`pebble build`). Its `src/c/protocol.h`
-must stay byte-identical to `fw/services/minimed/core/pebble_glucose_protocol.h`. The protocol
+must stay byte-identical to `pebble/services/minimed/core/pebble_glucose_protocol.h`. The protocol
 spec lives in mortenfyhn/pebble-glucose-protocol (`PROTOCOL.md` is the source; headers are
 generated from it). New protocol keys and capability bits use experimental numbers (keys >= 1000),
 outside the reserved ranges.
 
 ### Code map
 
-- `fw/services/minimed/core/`: plain C, libc only. SAKE crypto, the pump protocol parsers
+- `pebble/services/minimed/core/`: plain C, libc only. SAKE crypto, the pump protocol parsers
   (CGM, IDD status, history, annunciations, IOB), the graph, the 30-minute predictor and the hypo
   model, and `pebble_glucose_protocol.h`. No PebbleOS or NimBLE includes are allowed here: this is
   what the watchapp or a standalone library reuses.
-- `fw/services/minimed/`: the firmware service.
+- `pebble/services/minimed/`: the firmware service.
   - `minimed_task.c`: the dedicated `PebbleTask_Minimed` (priority 1, deliberately not under the
     task watchdog), its event queue and timers.
   - `minimed_session.c`: the pump session (exchange serialiser, setup chain, backfill, alerts,
     reminders). Event-driven; never calls NimBLE.
   - `minimed_forecast.c` and `minimed_hypo_check.c`: the 30-minute forecast and the hypo model,
     fed by the session. Each can be compiled out (`CONFIG_MINIMED_PREDICTOR`,
-    `CONFIG_MINIMED_HYPO`, in `fw/services/minimed/Kconfig`); the session then calls empty
+    `CONFIG_MINIMED_HYPO`, in `pebble/services/minimed/Kconfig`); the session then calls empty
     inline stand-ins from their headers. Total IOB's basal part (`core/minimed_basal_iob.c`) does
     not depend on either.
   - `minimed_transport.h`: GATT client ops on named characteristics, results posted as events.
@@ -292,9 +292,9 @@ outside the reserved ranges.
   `minimed_sake_service.c` (SAKE GATT server, handshake, advertising payload, pairing window),
   hooks in `advert.c`, `init.c`, `nimble_store.c`. On radio-less boards (`CONFIG_BT_HCI_FAKE`,
   i.e. QEMU) `minimed_fake_pump.c` replaces the transport and the cipher.
-- `fw/popups/minimed_*` and `fw/apps/system/minimed_sake_app.c`: the MiniMed app's menu (log,
+- `pebble/popups/minimed_*` and `pebble/apps/system/minimed_sake_app.c`: the MiniMed app's menu (log,
   mode, settings, forget pump) and the alert popups.
-- `fw/services/minimed/stubs/`: link stand-ins for upstream code a MiniMed build leaves out, each
+- `pebble/services/minimed/stubs/`: link stand-ins for upstream code a MiniMed build leaves out, each
   behind its own `CONFIG_MINIMED_STUB_*` flag; the stubbed files themselves stay untouched. Today
   only voice (`CONFIG_MINIMED_STUB_VOICE`), which asterix needs to fit its flash.
 - Enabled by `CONFIG_MINIMED_SAKE` (`subsys/bluetooth/Kconfig`); everything above is compiled out
@@ -306,8 +306,8 @@ outside the reserved ranges.
 Each upstream release is integrated by rebasing the dev branch onto the new release tag, not by
 merging the release in. Write fork code so that this stays cheap:
 
-- Put fork code in new files and directories (`fw/services/minimed/`, `subsys/bluetooth/minimed_*`,
-  `fw/popups/minimed_*`, `tools/minimed*`), not in upstream files.
+- Put fork code in new files and directories (`pebble/services/minimed/`, `subsys/bluetooth/minimed_*`,
+  `pebble/popups/minimed_*`, `tools/minimed*`), not in upstream files.
 - Change upstream files only with small hooks, such as one include and one call guarded by
   `#ifdef CONFIG_MINIMED_SAKE`. Prefer upstream extension points (a Kconfig default, a CMake
   exclude, a callback) over editing upstream logic.

@@ -185,7 +185,7 @@ table. Essentials:
 - Build **release** (`CONFIG_RELEASE=y`) and produce ONE correctly-linked single-slot bundle per
   slot — no dual-slot repack, no manifest rewrite. `minimed-build.sh` emits `_slot0.pbz` and
   `_slot1.pbz` and shares both with `--push`.
-- Keep a **release-form annotated git tag** (default `v4.41.9`) on HEAD so the manifest versionTag
+- Keep a **release-form annotated git tag** (default `v4.47.9`) on HEAD so the manifest versionTag
   parses in the Pebble app and encodes as release band.
 - The app targets the slot NOT running (`1 - runningSlot`) and requires `firmware.slot` to match,
   so flash whichever slot bundle the app asks for — the "does not parse" that appeared after a
@@ -232,7 +232,7 @@ Details worth knowing:
 ### Host unit tests (`pbl test`) -- worth using
 
 The firmware has a real clar unit-test suite that builds for the host and runs in about
-a minute once built. `tests/fw/services/bluetooth/test_bluetooth_persistent_storage.c` in
+a minute once built. `tests/pebble/services/bluetooth/test_bluetooth_persistent_storage.c` in
 particular covers the bonding DB, so bond-storage work can be genuine TDD with no hardware. Run it
 in the `pebbleos-minimed:v13` image like everything else:
 
@@ -259,7 +259,7 @@ resource build dies).
 Paths are relative to the repository root. `../AGENTS.md` has the one-paragraph version; the
 per-file detail is here.
 
-**Pure C, host-testable — `fw/services/minimed/core/`.** libc only: no PebbleOS, no NimBLE, so
+**Pure C, host-testable — `pebble/services/minimed/core/`.** libc only: no PebbleOS, no NimBLE, so
 `tools/minimed_sake_hosttest` links the same sources. This is what a watchapp or a standalone
 library would reuse.
 
@@ -287,7 +287,7 @@ library would reuse.
 - `pebble_glucose_protocol.h` — a verbatim copy of the spec's generated header; must stay
   byte-identical to the watchface's `src/c/protocol.h`.
 
-**Firmware service — `fw/services/minimed/`.**
+**Firmware service — `pebble/services/minimed/`.**
 
 - `minimed_task.c` — `PebbleTask_Minimed`: the event queue and timers. Deliberately **not** under
   the task watchdog: the task must never be able to take the watch down.
@@ -319,16 +319,16 @@ library would reuse.
 - `minimed_fake_pump.c` — replaces the transport and the cipher on radio-less boards
   (`CONFIG_BT_HCI_FAKE`, i.e. QEMU).
 - Hooks in `advert.c`, `init.c`, `nimble_store.c`, and the ordering-critical
-  `minimed_sake_bt_started()` call from `fw/services/bluetooth/bluetooth_ctl.c`.
+  `minimed_sake_bt_started()` call from `pebble/services/bluetooth/bluetooth_ctl.c`.
 
 **UI.**
 
-- `fw/apps/system/minimed_sake_app.{c,h}` — the launcher app: mode toggle, on-watch log, and the
+- `pebble/apps/system/minimed_sake_app.{c,h}` — the launcher app: mode toggle, on-watch log, and the
   pinned forecast score line.
-- `fw/popups/minimed_sake_ui.{c,h}` — the log ring buffer, the mode flag, the published forecast
+- `pebble/popups/minimed_sake_ui.{c,h}` — the log ring buffer, the mode flag, the published forecast
   score, stage reports, and the app↔BT-layer seam (`force_readvertise`, `pump_paired`,
   `forget_pump`, `sender_set_mode`).
-- `fw/popups/minimed_alert_popup.{c,h}` — alarm and reminder notifications (BT task → KernelMain →
+- `pebble/popups/minimed_alert_popup.{c,h}` — alarm and reminder notifications (BT task → KernelMain →
   `notifications_add_notification`; native popup/vibe, raise-only, silenced raises skipped).
 
 **Enabled by `CONFIG_MINIMED_SAKE`** (`subsys/bluetooth/Kconfig`); everything above compiles out

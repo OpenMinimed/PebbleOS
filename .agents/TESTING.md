@@ -42,7 +42,7 @@ The streamlined loop for iterating on the MiniMed firmware. See `PROGRESS.md` fo
 - **asterix**: one bundle, no release band, and no voice dictation. Stock upstream v4.41.x already
   fills about 97% of the 992 KB flash region and the pump link adds roughly 59 KB, so the
   build turns the voice endpoint off (`CONFIG_SERVICE_VOICE_ENDPOINT=n`, which takes the voice
-  service and speex with it) and links the stand-ins in `fw/services/minimed/stubs/`
+  service and speex with it) and links the stand-ins in `pebble/services/minimed/stubs/`
   (`CONFIG_MINIMED_STUB_VOICE`, on by itself in such a build), because upstream calls into voice
   unconditionally. With the
   set and sensor reminders it lands at about 99% (roughly 10 KB left). Dictation then fails as on
@@ -54,11 +54,11 @@ The streamlined loop for iterating on the MiniMed firmware. See `PROGRESS.md` fo
 
 Anything a user (not just a developer) should be able to change lives in
 `minimed_settings.{c,h}`, persisted to flash and set from the MiniMed app's menu
-(`fw/apps/system/minimed_sake_app.c`). Adding a new on/off feature: add a `MINIMED_FEATURE_*`
+(`pebble/apps/system/minimed_sake_app.c`). Adding a new on/off feature: add a `MINIMED_FEATURE_*`
 bit (features default on, since the stored mask is the switched-off ones), check it with
 `minimed_settings_feature_enabled()`, and add a row to `s_root_items`.
 
-Features too large for asterix's flash also get a Kconfig symbol in `fw/services/minimed/Kconfig`
+Features too large for asterix's flash also get a Kconfig symbol in `pebble/services/minimed/Kconfig`
 (today `CONFIG_MINIMED_PREDICTOR` and `CONFIG_MINIMED_HYPO`, both default on). Turn one off for
 a build by passing it to the build script, e.g. `./minimed-build.sh -t obelix
 -DCONFIG_MINIMED_PREDICTOR=n <desc>`; the build's `.config` is saved next to the `.pbz`. The
@@ -95,7 +95,7 @@ error. Hence: keep both slot builds on the phone and flash the one the app asks 
 
 So: **one correctly-linked bundle per slot, release build, release-form tag. Do not repack, do
 not rewrite the manifest, do not run non-release.** `minimed-build.sh` moves the annotated tag
-`RELEASE_TAG` (default `v4.41.9`) to HEAD each run, builds slot0 and slot1 separately, and verifies
+`RELEASE_TAG` (default `v4.47.9`) to HEAD each run, builds slot0 and slot1 separately, and verifies
 each is release band 0x01 with a version above stock before it is pushed (`--allow-dirty` skips that
 check). The same recipe applies to getafix.
 
