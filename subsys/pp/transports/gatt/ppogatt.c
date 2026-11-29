@@ -433,8 +433,11 @@ static void prv_delete_client(PPoGATTClient *client, bool is_disconnected, Delet
     bt_lock();
   }
 
-  if (client->state == StateConnectedOpen) {
+  // Release the session in any state: a stale one left by a drop before ConnectedOpen blocks the
+  // next reconnect ("System session already exists and cannot be closed").
+  if (client->session) {
     pbl_pp_session_close(client->session);
+    client->session = NULL;
   }
 
   if (client->role == PPoGATTRoleReversed && s_reversed_active_conn == client->rev.connection) {
