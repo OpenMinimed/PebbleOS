@@ -12,7 +12,7 @@
 
 //! Local AppMessage sender: feeds glucose data from the on-watch pump driver to an (unmodified)
 //! watchface by injecting synthetic inbound AppMessages through a phone-less loopback
-//! CommSession -- the same trick the QEMU transport uses. The watchface receives a byte-for-byte
+//! pp session -- the same trick the QEMU transport uses. The watchface receives a byte-for-byte
 //! normal AppMessage and cannot tell there is no phone.
 //!
 //! The target is discovered, not hardcoded: any watchface speaking the Pebble Glucose Protocol
