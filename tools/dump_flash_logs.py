@@ -25,7 +25,7 @@ with that interpreter when the import fails, so any python3 works.
 
 Protocol: endpoint 2002, request 0x10 <generation:u8> <cookie:u32>; the watch replies with 0x80
 per line, then 0x81 when done or 0x82 if that generation holds nothing
-(see src/fw/debug/debug.c).
+(see pebble/debug/debug.c).
 """
 
 import argparse

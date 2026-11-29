@@ -84,7 +84,7 @@ else
 fi
 CORE_CFG+=$extra_cfg
 BOARD_NORM=${BOARD//@/_}                        # obelix_pvt, getafix_dvt2 (the bundle name has no @revision)
-RELEASE_TAG=${RELEASE_TAG:-v4.41.9}              # release-form tag stamped into the bundle
+RELEASE_TAG=${RELEASE_TAG:-v4.47.9}              # release-form tag stamped into the bundle
 
 # BOARD_SHORT keeps the build/ listing unambiguous when the same desc is built for both watches.
 case "$profile" in
@@ -123,7 +123,7 @@ build_slot() {
     -v "$PWD":/pebbleos -w /pebbleos "$IMAGE" bash -lc "
       mkdir -p \$HOME
       git config --global --add safe.directory /pebbleos
-      pbl configure -b $dir --board $BOARD -U 'CONFIG_*' ${slot:+-DCONFIG_FIRMWARE_SLOT=$slot} \
+      pbl configure -b $dir --board $BOARD '-UCONFIG_*' ${slot:+-DCONFIG_FIRMWARE_SLOT=$slot} \
         $CORE_CFG && pbl build -b $dir && pbl bundle -b $dir" >&2 || exit 1
   echo "$dir"
 }
