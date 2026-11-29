@@ -891,7 +891,6 @@ void test_bluetooth_persistent_storage__non_gateway_survives_gateway_store(void)
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xaa, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = true,
         },
     .is_remote_identity_info_valid = true,
@@ -911,7 +910,6 @@ void test_bluetooth_persistent_storage__non_gateway_survives_gateway_store(void)
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xbb, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = false,
         },
     .is_remote_identity_info_valid = true,
@@ -939,7 +937,6 @@ void test_bluetooth_persistent_storage__gateway_still_evicts_gateway(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xc1, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = false,
         },
     .is_remote_identity_info_valid = true,
@@ -958,7 +955,6 @@ void test_bluetooth_persistent_storage__gateway_still_evicts_gateway(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xc2, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = false,
         },
     .is_remote_identity_info_valid = true,
@@ -985,7 +981,6 @@ void test_bluetooth_persistent_storage__deleting_non_gateway_keeps_prf(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xd1, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = true,
         },
     .is_remote_identity_info_valid = true,
@@ -1013,7 +1008,6 @@ void test_bluetooth_persistent_storage__deleting_gateway_erases_prf(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xd2, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = false,
         },
     .is_remote_identity_info_valid = true,
@@ -1051,7 +1045,6 @@ void test_bluetooth_persistent_storage__ble_bonding_counts(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xe1, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = true,
         },
     .is_remote_identity_info_valid = true,
@@ -1070,7 +1063,6 @@ void test_bluetooth_persistent_storage__ble_bonding_counts(void) {
     .identity =
         (struct pbl_bt_device_internal){
           .address = (struct pbl_bt_addr){.octets = {0xe2, 0x12, 0x13, 0x14, 0x15, 0x16}},
-          .is_classic = false,
           .is_random_address = false,
         },
     .is_remote_identity_info_valid = true,
