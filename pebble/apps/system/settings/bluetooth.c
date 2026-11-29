@@ -34,6 +34,10 @@
 #include <shell/normal/app_idle_timeout.h>
 #include <shell/system_theme.h>
 
+#ifdef CONFIG_MINIMED_SAKE
+extern bool minimed_sake_addr_is_pump(const ble_addr_t *addr);
+#endif
+
 #define HEADER_BUFFER_SIZE 22
 
 #define HINT_VERTICAL_MARGIN_PX (4)
@@ -138,6 +142,22 @@ static void prv_add_ble_remote(const struct pbl_bt_bond_info *info, void *contex
 
 static void prv_add_ble_remotes(SettingsBluetoothData *data) {
   pbl_bt_foreach_bond(prv_add_ble_remote, data);
+
+#ifdef CONFIG_MINIMED_SAKE
+  // This menu is the "paired phone" list, and pairability is enabled only while it is empty (see
+  // prv_expand_cb). The pump's bond is not a phone: listing it would miscount the header and
+  // permanently block pairing a new phone, now that such a bond survives reboots. In stock builds
+  // every bond is a phone, so nothing is ever removed.
+  StoredRemote *remote = (StoredRemote *)data->remote_list_head;
+  while (remote) {
+    StoredRemote *next = (StoredRemote *)remote->list_node.next;
+    if (minimed_sake_addr_is_pump(&remote->ble.identity)) {
+      list_remove(&remote->list_node, &data->remote_list_head, NULL);
+      app_free(remote);
+    }
+    remote = next;
+  }
+#endif
 }
 
 static void prv_clear_remote_list(SettingsBluetoothData *data) {

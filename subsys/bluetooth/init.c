@@ -30,6 +30,9 @@ PBL_LOG_MODULE_DEFINE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define START_STOP_TIMEOUT_MS 10000U
 
+#ifdef CONFIG_MINIMED_SAKE
+extern int minimed_sake_service_init(void);
+#endif
 static PBL_SEM_DEFINE(s_host_started, 0, 1);
 static PBL_SEM_DEFINE(s_host_stopped, 0, 1);
 static struct ble_hs_stop_listener s_listener;
@@ -174,6 +177,10 @@ int pbl_bt_start(const uint8_t irk[16]) {
     s_state = STATE_STOPPED;
     return -EIO;
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  minimed_sake_service_init();
+#endif
 
   ble_hs_sched_start();
   if (pbl_sem_take(&s_host_started, PBL_MSEC(START_STOP_TIMEOUT_MS)) != 0) {

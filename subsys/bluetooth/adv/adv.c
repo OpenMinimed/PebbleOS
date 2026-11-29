@@ -23,7 +23,7 @@ static PBL_MUTEX_DEFINE(s_lock);
 static PBL_DELAYED_WORK_DEFINE(s_work, prv_work_fn);
 static struct ble_gap_event_listener s_listener;
 static const struct pbl_bt_adv_config *s_config;
-static bool s_connected;
+static uint8_t s_connections;
 static const struct pbl_bt_adv *s_airing;
 static bool s_airing_short;
 static uint64_t s_churn_window_start;
@@ -47,7 +47,9 @@ static void prv_set_airing(const struct pbl_bt_adv *adv, bool short_interval) {
 
 static int prv_air(const struct pbl_bt_adv *adv, bool short_interval) {
   const uint32_t interval_ms =
-      short_interval ? s_config->short_interval_ms : s_config->long_interval_ms;
+      short_interval
+          ? (adv->short_interval_ms != 0 ? adv->short_interval_ms : s_config->short_interval_ms)
+          : (adv->long_interval_ms != 0 ? adv->long_interval_ms : s_config->long_interval_ms);
   const struct ble_gap_adv_params params = {
     .conn_mode = BLE_GAP_CONN_MODE_UND,
     .disc_mode = BLE_GAP_DISC_MODE_GEN,
@@ -91,9 +93,10 @@ static void prv_update(void) {
   bool short_interval;
   int rc;
 
-  if (s_config != nullptr && !s_connected) {
+  if (s_config != nullptr) {
     for (size_t i = 0; i < s_config->num_advs; i++) {
-      if (s_config->advs[i]->enabled) {
+      if (s_config->advs[i]->enabled &&
+          (s_connections == 0 || s_config->advs[i]->while_connected)) {
         adv = s_config->advs[i];
         break;
       }
@@ -178,10 +181,14 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
   if (s_config != nullptr) {
     if (event->type == BLE_GAP_EVENT_CONNECT) {
       /* A connection that failed ended the advertising all the same. */
-      s_connected = (event->connect.status == 0);
+      if (event->connect.status == 0 && s_connections < UINT8_MAX) {
+        s_connections++;
+      }
       prv_set_airing(nullptr, false);
     } else {
-      s_connected = false;
+      if (s_connections > 0) {
+        s_connections--;
+      }
       prv_resume();
     }
     prv_update();
@@ -198,7 +205,7 @@ void pbl_bt_adv_start(const struct pbl_bt_adv_config *config) {
     config->advs[i]->short_until = 0U;
   }
   s_config = config;
-  s_connected = false;
+  s_connections = 0;
   s_airing = nullptr;
   s_churn_count = 0;
   pbl_mutex_unlock(&s_lock);
@@ -246,7 +253,7 @@ void pbl_bt__adv_handle_sync(void) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   if (s_config != nullptr) {
     /* The controller forgot what it aired. */
-    s_connected = false;
+    s_connections = 0;
     prv_set_airing(nullptr, false);
     prv_update();
   }

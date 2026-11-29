@@ -8,6 +8,9 @@
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
+#ifdef CONFIG_MINIMED_SAKE
+#include "popups/minimed_sake_ui.h"
+#endif
 
 #include <kernel/events.h>
 #include <pebble/services/bluetooth/advertising.h>
@@ -70,6 +73,11 @@ static void prv_start(void) {
   bt_battery_level_start();
 #endif
   bt_pairability_init();
+#ifdef CONFIG_MINIMED_SAKE
+  // Must come after bt_advertising_init(): that starts the advertising subsystem, so the pump
+  // advert and the advertise-while-connected flag can only be set up once it has run.
+  minimed_sake_bt_started();
+#endif
 }
 
 static void prv_stop(void) {

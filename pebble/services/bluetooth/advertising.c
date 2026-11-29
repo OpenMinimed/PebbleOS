@@ -129,9 +129,19 @@ static struct pbl_bt_adv s_discovery = {
   .set_data = prv_set_discovery_fields,
 };
 
+#ifdef CONFIG_MINIMED_SAKE
+// The pump's own advertisement (DUAL mode), defined with the SAKE service. It airs while the
+// phone is connected, and between the discovery and reconnection advertisements otherwise: the
+// service itself hands it slices of airtime, like the old advertising scheduler did.
+extern struct pbl_bt_adv minimed_sake_adv;
+#endif
+
 /* In order of priority. */
 static struct pbl_bt_adv *const s_advs[] = {
   &s_discovery,
+#ifdef CONFIG_MINIMED_SAKE
+  &minimed_sake_adv,
+#endif
 #ifdef CONFIG_SERVICE_BLUETOOTH_ADV_RECONNECT
   &s_reconnect,
 #endif

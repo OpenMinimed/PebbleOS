@@ -18,6 +18,11 @@
 #include <pebble/services/bluetooth/pairability.h>
 #include <syscfg/syscfg.h>
 
+#ifdef CONFIG_MINIMED_SAKE
+extern bool minimed_sake_addr_is_pump(const ble_addr_t *addr);
+extern bool minimed_sake_pump_pairing_window(void);
+#endif
+
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 
 static bool prv_get_prf_pairing(struct pbl_bt_bond_keys *keys, char *name) {
@@ -35,8 +40,18 @@ struct others {
 static void prv_collect_others_cb(const struct pbl_bt_bond_info *info, void *user_data) {
   struct others *others = user_data;
 
-  if (others->count < PBL_ARRAY_SIZE(others->addrs) &&
-      ble_addr_cmp(&info->addr, others->keep) != 0) {
+  if (ble_addr_cmp(&info->addr, others->keep) == 0) {
+    return;
+  }
+#ifdef CONFIG_MINIMED_SAKE
+  // Never prune the pump's bond: the one-bond policy is about gateways (one phone), and the pump
+  // is not competing for that role. Pruning it deleted the pump bond on every boot and on every
+  // phone re-pair, forcing a pump re-pair each time.
+  if (minimed_sake_addr_is_pump(&info->addr)) {
+    return;
+  }
+#endif
+  if (others->count < PBL_ARRAY_SIZE(others->addrs)) {
     others->addrs[others->count++] = info->addr;
   }
 }
@@ -126,7 +141,15 @@ void bt_bonding_set_peer_name(const ble_addr_t *addr, const char *name) {
 }
 
 static void prv_bond_added(const struct pbl_bt_bond_info *info) {
+#ifdef CONFIG_MINIMED_SAKE
+  // A bond stored while the pump-pairing window is open is presumed the pump's, whose identity is
+  // not known until its handshake completes: deleting the others here would delete the phone.
+  if (!minimed_sake_pump_pairing_window()) {
+    prv_delete_others(&info->addr);
+  }
+#else
   prv_delete_others(&info->addr);
+#endif
 
   if (!bt_ctl_is_bluetooth_running()) {
     return;

@@ -3,6 +3,11 @@
 
 #include "pairability_priv.h"
 
+#ifdef CONFIG_MINIMED_SAKE
+#include "minimed_sake_service.h"
+extern void minimed_sake_log_evt(const char *msg);
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
@@ -89,6 +94,17 @@ static void prv_handle_passkey(const struct ble_gap_event *event) {
 static int prv_handle_pairing_request(const struct ble_gap_event *event) {
   struct ble_gap_conn_desc desc;
 
+#ifdef CONFIG_MINIMED_SAKE
+  if (ble_gap_conn_find(event->pairing_request.conn_handle, &desc) == 0 &&
+      minimed_sake_conn_is_pump(event->pairing_request.conn_handle, &desc.peer_id_addr) &&
+      minimed_sake_pump_pairing_window()) {
+    // The pump pairs from its own menu, not from the phone pairing screen that makes the watch
+    // pairable, so accept it while the pump-pairing window is open.
+    minimed_sake_log_evt("pump pair req");
+    return 0;
+  }
+#endif
+
   if (pbl_bt__pairability_is_enabled()) {
     return 0;
   }
@@ -121,6 +137,18 @@ static int prv_handle_repeat_pairing(const struct ble_gap_event *event) {
 
   return BLE_GAP_REPEAT_PAIRING_RETRY;
 #else
+#ifdef CONFIG_MINIMED_SAKE
+  // The pump only does legacy Just Works pairing, which leaves repeat pairing off compile-time.
+  // Without it a stale pump bond loops in connect/terminate(0x13); with it the bond is dropped
+  // and pairing retries, as the phone's does above.
+  struct ble_gap_conn_desc desc;
+  if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0 &&
+      minimed_sake_conn_is_pump(event->repeat_pairing.conn_handle, &desc.peer_id_addr)) {
+    PBL_LOG_INFO("Repeat pairing (pump): deleting stored peer keys and retrying");
+    ble_store_util_delete_peer(&desc.peer_id_addr);
+    return BLE_GAP_REPEAT_PAIRING_RETRY;
+  }
+#endif
   PBL_LOG_WRN("Repeat pairing ignored");
   return BLE_GAP_REPEAT_PAIRING_IGNORE;
 #endif
