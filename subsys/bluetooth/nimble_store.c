@@ -19,6 +19,11 @@
 #include <host/ble_store.h>
 #include <kernel/event_loop.h>
 
+#ifdef CONFIG_MINIMED_SAKE
+#include "minimed_sake_service.h"
+#include "popups/minimed_sake_ui.h"
+#endif
+
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define KEY_SIZE 16
@@ -163,7 +168,8 @@ static void prv_notify_irk_updated(const struct ble_store_value_sec *value_sec) 
 }
 
 static void prv_notify_host_bonding_changed(const int obj_type,
-                                            const struct ble_store_value_sec *value_sec) {
+                                            const struct ble_store_value_sec *value_sec,
+                                            bool is_gateway) {
   int rc;
   struct pbl_bt_bonding bonding;
   struct pbl_bt_addr addr;
@@ -175,7 +181,7 @@ static void prv_notify_host_bonding_changed(const int obj_type,
   // persist bonding
   memset(&bonding, 0, sizeof(bonding));
 
-  bonding.is_gateway = true;
+  bonding.is_gateway = is_gateway;
 
   // read any existing data of the opposite type and combine with the new data before sending to the
   // host
@@ -219,6 +225,7 @@ static void prv_notify_host_bonding_changed(const int obj_type,
 typedef struct {
   int obj_type;
   struct ble_store_value_sec value_sec;
+  bool is_gateway;
 } NimbleStoreSecWrittenContext;
 
 static void prv_handle_sec_written_cb(void *data) {
@@ -229,7 +236,7 @@ static void prv_handle_sec_written_cb(void *data) {
     prv_notify_irk_updated(&ctx->value_sec);
   }
 
-  prv_notify_host_bonding_changed(ctx->obj_type, &ctx->value_sec);
+  prv_notify_host_bonding_changed(ctx->obj_type, &ctx->value_sec, ctx->is_gateway);
 
   pbl_free(ctx);
 }
@@ -252,10 +259,23 @@ static int prv_nimble_store_write_sec(const int obj_type,
 
   prv_nimble_store_upsert_sec(obj_type, value_sec);
 
+  // Bonds are the OS gateway (phone) by default.
+  bool is_gateway = true;
+#ifdef CONFIG_MINIMED_SAKE
+  // A bond written while the pump-pairing window is open (DUAL mode with the pump not yet bonded)
+  // is the pump's. Persist it like any bond -- the keys are needed to reconnect after reboot --
+  // but flag it non-gateway so it is NOT made the OS active gateway, which would displace the
+  // phone (symptom: pump shows in the watch's Bluetooth menu, phone can't reconnect).
+  if (minimed_sake_pump_pairing_window()) {
+    is_gateway = false;
+  }
+#endif
+
   NimbleStoreSecWrittenContext *ctx = pbl_malloc_check(sizeof(*ctx));
   *ctx = (NimbleStoreSecWrittenContext){
     .obj_type = obj_type,
     .value_sec = *value_sec,
+    .is_gateway = is_gateway,
   };
   launcher_task_add_callback(prv_handle_sec_written_cb, ctx);
 
@@ -335,6 +355,17 @@ static int prv_nimble_store_read_cccd(const struct ble_store_key_cccd *key_cccd,
     ret = BLE_HS_ENOENT;
     goto unlock;
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  // Never restore the pump's SAKE Port subscription from the bond. The pump subscribes again on
+  // every reconnect and that write is what starts the handshake: it raises the subscribe event
+  // that sends the wake-up. Restored, the subscription makes the pump's write a no-change, which
+  // NimBLE does not report, so the only wake-up goes out before the pump is ready.
+  if (s->value_cccd.chr_val_handle == minimed_sake_port_val_handle()) {
+    ret = BLE_HS_ENOENT;
+    goto unlock;
+  }
+#endif
 
   *value_cccd = s->value_cccd;
   ret = 0;

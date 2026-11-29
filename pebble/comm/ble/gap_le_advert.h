@@ -8,6 +8,7 @@
 typedef enum {
   GAPLEAdvertisingJobTagDiscovery,
   GAPLEAdvertisingJobTagReconnection,
+  GAPLEAdvertisingJobTagMinimed,
 } GAPLEAdvertisingJobTag;
 
 //! Advertising interval preset, compliant with Apple Accessory Design Guidelines.
@@ -16,6 +17,13 @@ typedef enum {
   GAPLEAdvertisingInterval_Short,
   //! 1022.5ms interval (Apple ADG slow advertising)
   GAPLEAdvertisingInterval_Long,
+  //! ~100ms interval: fast enough for the MiniMed pump (it ignores adverts slower than ~150ms)
+  //! without the battery cost of a continuous 20ms burst. Used by the pump's own advert job.
+  GAPLEAdvertisingInterval_Medtronic,
+  //! ~500ms interval: the pump advert job's back-off term once no pump has shown up for a while.
+  //! Slower than the pump's ~150ms scan cutoff (may take a few scan windows to be noticed), but
+  //! that's fine for a quiet-period fallback -- the job jumps back to Medtronic on disconnect.
+  GAPLEAdvertisingInterval_MedtronicSlow,
 } GAPLEAdvertisingInterval;
 
 struct GAPLEAdvertisingJob;
@@ -130,3 +138,15 @@ void gap_le_advert_handle_connect_as_slave(void);
 //! This should be called so that gap_le_advert can update its internal state
 //! and start advertising connectable advertisements.
 void gap_le_advert_handle_disconnect_as_slave(void);
+
+//! Forget the cached record of what advertising data was last pushed to the controller and
+//! re-air the current job, forcing the data to be re-sent on the next airing. Use when something
+//! outside the scheduler has changed what the controller actually holds (e.g. the MiniMed pump link
+//! rewrites the advert payload underneath us), so the scheduler's pointer-based skip would
+//! otherwise leave stale data live. No-op while connected -- the eventual re-air refreshes it.
+void gap_le_advert_force_data_refresh(void);
+
+//! Allow the scheduler to keep advertising while a connection is up (dual link mode: the MiniMed
+//! pump must be able to discover/connect while the phone already holds a link). Off by default
+//! -- the stock single-connection behaviour is advertising XOR connected.
+void gap_le_advert_set_allow_advert_while_connected(bool allow);

@@ -52,8 +52,10 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 // Advertising interval parameters in ms, indexed by GAPLEAdvertisingInterval.
 // Values comply with Apple Accessory Design Guidelines.
 static const uint32_t s_interval_ms[] = {
-  [GAPLEAdvertisingInterval_Short] = 20,  // 20ms
-  [GAPLEAdvertisingInterval_Long] = 1022, // 1022.5ms (truncated to ms)
+  [GAPLEAdvertisingInterval_Short] = 20,          // 20ms
+  [GAPLEAdvertisingInterval_Long] = 1022,         // 1022.5ms (truncated to ms)
+  [GAPLEAdvertisingInterval_Medtronic] = 100,     // MiniMed pump advert job
+  [GAPLEAdvertisingInterval_MedtronicSlow] = 500, // pump advert job, backed off
 };
 
 typedef struct GAPLEAdvertisingJob {
@@ -100,6 +102,11 @@ static bool s_is_advertising;
 
 static bool s_is_connected;
 
+//! When true (dual link mode), the scheduler keeps advertising even while connected so the MiniMed
+//! pump can discover/connect alongside the phone. Stock single-connection behaviour is
+//! advertising XOR connected.
+static bool s_allow_advert_while_connected;
+
 //! Cache of the last advertising transmission power in dBm. A cache is kept in
 //! case the API call fails, for example because Bluetooth is disabled.
 //! 12 dBm is what the PAN1315 Bluetooth module reports.
@@ -121,9 +128,12 @@ static void prv_analytics_stop_timers(void) {
 static void prv_analytics_start_timer(GAPLEAdvertisingInterval interval) {
   switch (interval) {
     case GAPLEAdvertisingInterval_Short:
+    case GAPLEAdvertisingInterval_Medtronic: // ~100ms, close enough to the fast bucket
       PBL_ANALYTICS_TIMER_START(ble_adv_short_intvl_time_ms);
       break;
     case GAPLEAdvertisingInterval_Long:
+    case GAPLEAdvertisingInterval_MedtronicSlow: // backed-off pump job, close enough to the slow
+                                                 // bucket
       PBL_ANALYTICS_TIMER_START(ble_adv_long_intvl_time_ms);
       break;
   }
@@ -137,6 +147,8 @@ static const char *prv_string_for_debug_tag(GAPLEAdvertisingJobTag tag) {
       return "DIS";
     case GAPLEAdvertisingJobTagReconnection:
       return "RCN";
+    case GAPLEAdvertisingJobTagMinimed:
+      return "MMD";
     default:
       return "?";
   }
@@ -256,7 +268,7 @@ static void prv_cycle_kernelmain_cb(void *unused) {
       goto unlock;
     }
 
-    if (s_is_connected) {
+    if (s_is_connected && !s_allow_advert_while_connected) {
       // Don't do anything if connected
       goto unlock;
     }
@@ -551,6 +563,7 @@ void gap_le_advert_init(void) {
     // Not cleared by the disconnect handler if the stack went down while
     // connected (airplane mode): a stale true pauses the cycle timer.
     s_is_connected = false;
+    s_allow_advert_while_connected = false;
     s_gap_le_advert_is_initialized = true;
   }
 unlock:
@@ -591,6 +604,16 @@ void gap_le_advert_handle_connect_as_slave(void) {
     prv_analytics_stop_timers();
 
     s_is_connected = true;
+
+    // Dual link: the reasoning above holds only when advertising and being connected are mutually
+    // exclusive. When they are not, the controller has just stopped advertising and nobody re-airs
+    // it, so any job meant to stay up while connected -- the MiniMed pump's -- silently goes off
+    // air until something else forces a refresh. Observed overnight as the pump failing to
+    // reconnect for 86 and 160 minutes after a Bluetooth stack restart, in exactly the cases where
+    // the phone connected after the pump's job was scheduled.
+    if (s_allow_advert_while_connected && s_current) {
+      prv_perform_next_job(true /* force refresh, connectability mode changed */);
+    }
   }
 unlock:
   bt_unlock();
@@ -615,6 +638,38 @@ unlock:
 }
 
 // -----------------------------------------------------------------------------
+void gap_le_advert_force_data_refresh(void) {
+  bt_lock();
+  {
+    if (!s_gap_le_advert_is_initialized) {
+      goto unlock;
+    }
+
+    // Drop the cached pointer to what we last pushed, so prv_perform_next_job re-sends the
+    // advertising data to the controller instead of skipping it as unchanged. Needed when the
+    // payload in the controller was changed behind the scheduler's back (MiniMed pump link hijack)
+    // and a mode switch must re-assert the correct payload. While connected there is nothing on
+    // air; the re-air on disconnect (force refresh) picks up the invalidation.
+    s_current_ad_data = NULL;
+
+    if (s_current && (!s_is_connected || s_allow_advert_while_connected)) {
+      prv_perform_next_job(true /* force refresh */);
+    }
+  }
+unlock:
+  bt_unlock();
+}
+
+// -----------------------------------------------------------------------------
+void gap_le_advert_set_allow_advert_while_connected(bool allow) {
+  bt_lock();
+  {
+    s_allow_advert_while_connected = allow;
+  }
+  bt_unlock();
+}
+
+// -----------------------------------------------------------------------------
 void pbl_bt_handle_host_resynced(void) {
   bt_lock();
   {
@@ -628,7 +683,7 @@ void pbl_bt_handle_host_resynced(void) {
     s_current_ad_data = nullptr;
     s_is_advertising = false;
 
-    if (s_current && !s_is_connected) {
+    if (s_current && (!s_is_connected || s_allow_advert_while_connected)) {
       prv_perform_next_job(true /* force refresh */);
     }
   }

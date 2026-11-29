@@ -361,6 +361,8 @@ void pbl_bt_handle_le_connection_complete_event(const struct pbl_bt_conn_complet
 
       if (!local_is_master) { // At the moment we don't grab analytics for connections we generate
         bluetooth_analytics_handle_connect(&event->peer_address, &event->conn_params);
+        gap_le_connect_params_analytics_update_params(event->conn_params.conn_interval_1_25ms,
+                                                      event->conn_params.slave_latency_events);
       }
 
       if (!found_match) {
@@ -500,6 +502,13 @@ void pbl_bt_handle_le_encryption_change_event(const struct pbl_bt_encryption_cha
   // Bluetopia doesn't set the 'is_random_address' field in the encryption change event, so using
   // gap_le_connection_by_device() will fail.
   GAPLEConnection *connection = gap_le_connection_by_addr(&event->dev_address);
+  if (!connection) {
+    // A connection that was never routed to the firmware stack (e.g. a rejected or swallowed
+    // MiniMed pump link that still encrypts) has no GAPLEConnection. Dereferencing it below would
+    // be the v31 hard-fault class, so bail instead.
+    PBL_LOG_ERR("LE encryption change for unknown connection, ignoring");
+    goto unlock;
+  }
   if (connection->is_encrypted) {
     PBL_LOG_INFO("LE encryption change: refreshed");
     goto unlock;

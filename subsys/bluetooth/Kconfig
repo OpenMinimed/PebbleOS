@@ -145,6 +145,18 @@ config BT_HRM_SERVICE
 
 rsource "services/Kconfig"
 
+config MINIMED_SAKE
+    bool "MiniMed SAKE pump link"
+    help
+      Enable the MiniMed pump link: advertise as a Medtronic pump peripheral (SAKE service
+      0xfe82, name "Mobile PB"), host the SAKE Port GATT characteristic, and
+      log the pump connecting, bonding and starting its SAKE handshake. For
+      hardware bring-up only; hijacks BLE advertising, so the normal phone
+      link is unavailable while enabled. Off by default.
+
+source "pebble/services/minimed/Kconfig"
+source "pebble/services/minimed/stubs/Kconfig"
+
 endif
 
 endmenu

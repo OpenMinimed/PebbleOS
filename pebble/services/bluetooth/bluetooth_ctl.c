@@ -10,6 +10,7 @@
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
+#include "popups/minimed_sake_ui.h"
 #include <pbl/pp/transports/qemu.h>
 #include <pbl/services/bluetooth/battery_level.h>
 #include <pbl/services/bluetooth/ble_hrm.h>
@@ -95,6 +96,11 @@ static void prv_comm_start(void) {
     bt_battery_level_start();
 #endif
     bt_pairability_init();
+#ifdef CONFIG_MINIMED_SAKE
+    // Must come after gap_le_init(): that resets the advert scheduler, so the pump's advert job
+    // and the advertise-while-connected flag can only be set up once it has run.
+    minimed_sake_bt_started();
+#endif
 #ifdef CONFIG_PP_TRANSPORT_QEMU
     pbl_pp_qemu_start();
 #endif
