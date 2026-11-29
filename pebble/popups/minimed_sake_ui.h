@@ -79,7 +79,7 @@ bool minimed_sake_pump_paired(void);
 //! Called from the MiniMed app's Forget pump row.
 void minimed_sake_forget_pump(void);
 
-//! Implemented in the BT layer (minimed_sake_sender.c): open/close the loopback CommSession that
+//! Implemented in the BT layer (minimed_sake_sender.c): open/close the loopback pp session that
 //! feeds the watchface local AppMessages. Open only in DUAL mode (in NORMAL mode it would
 //! compete with the real phone session). Called from the mode toggle.
 void minimed_sake_sender_set_mode(bool open);
