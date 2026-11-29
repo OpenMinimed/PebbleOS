@@ -208,7 +208,9 @@ static const enum pbl_analytics_key s_task_cpu_pct_keys[NumPebbleTask] = {
   [PebbleTask_BTController] = PBL_ANALYTICS_KEY(task_cpu_bt_controller_pct),
   [PebbleTask_BTHCI] = PBL_ANALYTICS_KEY(task_cpu_bt_hci_pct),
   [PebbleTask_SysWorkqHigh] = PBL_ANALYTICS_KEY(task_cpu_new_timers_pct),
+#ifdef CONFIG_MINIMED_SAKE
   [PebbleTask_Minimed] = PBL_ANALYTICS_KEY(task_cpu_minimed_pct),
+#endif
 };
 
 static void prv_collect_task_cpu_stats(void) {

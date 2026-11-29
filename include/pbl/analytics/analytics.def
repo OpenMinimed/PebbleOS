@@ -154,4 +154,6 @@ PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(display_flush_time_ms)
 // window following each interrupt.
 PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_driver_awake_time_ms)
 // MiniMed pump session task (PebbleTask_Minimed), like the task_cpu_*_pct above.
+#ifdef CONFIG_MINIMED_SAKE
 PBL_ANALYTICS_METRIC_DEFINE_SCALED_UNSIGNED(task_cpu_minimed_pct, 100)
+#endif

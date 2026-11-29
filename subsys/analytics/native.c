@@ -286,6 +286,7 @@ static void prv_record_metrics(struct native_heartbeat_record *record, bool rese
   }
 }
 
+#ifdef CONFIG_MINIMED_SAKE
 /* Log the drain-relevant subset of the heartbeat, so a battery test can be read off the flash
  * log alone — the DLS record needs a phone session, which is exactly what is missing overnight
  * and in pump mode. Hourly, so INFO is affordable.
@@ -330,6 +331,7 @@ static void prv_log_heartbeat(const struct native_heartbeat_record *record) {
                record->metric_ble_disconnect_rem_user_term_count,
                record->metric_ble_disconnect_other_count);
 }
+#endif
 
 void pbl_analytics__native_init(void) {
 }
@@ -341,7 +343,9 @@ void pbl_analytics__native_heartbeat(void) {
   prv_record_metrics(&record, true);
   pbl_mutex_unlock(&s_mutex);
 
+#ifdef CONFIG_MINIMED_SAKE
   prv_log_heartbeat(&record);
+#endif
 
   if (s_dls_session == nullptr) {
     Uuid system_uuid = UUID_SYSTEM;
