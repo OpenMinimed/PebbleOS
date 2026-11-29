@@ -17,6 +17,7 @@
 #include <system/version.h>
 
 void debug_init(pbl_reset_cause_t reset_causes) {
+  PBL_LOG_ALWAYS("Commit: %s", TINTIN_METADATA.version_short);
   PBL_LOG_ALWAYS("Platform: %u, hw: %s, sn: %s", TINTIN_METADATA.hw_platform, mfg_get_hw_version(),
                  mfg_get_serial_number());
 

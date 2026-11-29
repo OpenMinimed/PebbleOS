@@ -140,6 +140,8 @@ char pebble_task_get_char(PebbleTask task) {
       return 'd';
     case PebbleTask_SysWorkqHigh:
       return 't';
+    case PebbleTask_Minimed:
+      return 'g';
     case NumPebbleTask:
     case PebbleTask_Unknown:;
   }
@@ -206,6 +208,7 @@ static const enum pbl_analytics_key s_task_cpu_pct_keys[NumPebbleTask] = {
   [PebbleTask_BTController] = PBL_ANALYTICS_KEY(task_cpu_bt_controller_pct),
   [PebbleTask_BTHCI] = PBL_ANALYTICS_KEY(task_cpu_bt_hci_pct),
   [PebbleTask_SysWorkqHigh] = PBL_ANALYTICS_KEY(task_cpu_new_timers_pct),
+  [PebbleTask_Minimed] = PBL_ANALYTICS_KEY(task_cpu_minimed_pct),
 };
 
 static void prv_collect_task_cpu_stats(void) {
