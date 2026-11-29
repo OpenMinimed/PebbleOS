@@ -7,7 +7,7 @@ only way to resolve an assert's LR into the exact failing assertion when
 there is no serial/USB access.
 
 A plain (non --fresh) fetch that reads every byte of the coredump already
-acks it: src/fw/services/get_bytes/get_bytes.c calls gb_storage_cleanup(...,
+acks it: pebble/services/get_bytes/get_bytes.c calls gb_storage_cleanup(...,
 successful=true) purely because the transfer completed, with no separate
 client-side ack message. That cleanup calls core_dump_mark_read(), which
 clears the "unread" flag core_dump_reset() checks. So a fully successful
