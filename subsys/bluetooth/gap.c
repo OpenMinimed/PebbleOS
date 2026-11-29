@@ -3,6 +3,11 @@
 
 #include "pairability_priv.h"
 
+#ifdef CONFIG_MINIMED_SAKE
+#include "minimed_sake_service.h"
+extern void minimed_sake_log_evt(const char *msg);
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
@@ -88,6 +93,17 @@ static void prv_handle_passkey(const struct ble_gap_event *event) {
 
 static int prv_handle_pairing_request(const struct ble_gap_event *event) {
   struct ble_gap_conn_desc desc;
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (ble_gap_conn_find(event->pairing_request.conn_handle, &desc) == 0 &&
+      minimed_sake_conn_is_pump(event->pairing_request.conn_handle, &desc.peer_id_addr) &&
+      minimed_sake_pump_pairing_window()) {
+    // The pump pairs from its own menu, not from the phone pairing screen that makes the watch
+    // pairable, so accept it while the pump-pairing window is open.
+    minimed_sake_log_evt("pump pair req");
+    return 0;
+  }
+#endif
 
   if (pbl_bt__pairability_is_enabled()) {
     return 0;

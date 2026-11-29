@@ -35,6 +35,17 @@ struct pbl_bt_adv {
    * end of a connection leaves it as it was.
    */
   uint16_t resume_short_secs;
+  /**
+   * Advertising intervals for this advertisement, in milliseconds. With 0, the config's short
+   * and long intervals apply.
+   */
+  uint16_t short_interval_ms;
+  uint16_t long_interval_ms;
+  /**
+   * Air also while a connection is up, instead of only while there is none. For a second peer
+   * that must be able to connect alongside the first, e.g. a pump next to a phone.
+   */
+  bool while_connected;
   /** @cond INTERNAL_HIDDEN */
   bool enabled;
   uint64_t short_until;

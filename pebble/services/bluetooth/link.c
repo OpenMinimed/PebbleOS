@@ -19,6 +19,10 @@
 #include <pebble/services/bluetooth/gateway.h>
 #include <pebble/services/bluetooth/link.h>
 
+#ifdef CONFIG_MINIMED_SAKE
+extern bool minimed_sake_conn_is_pump(uint16_t conn_handle, const ble_addr_t *addr);
+#endif
+
 PBL_LOG_MODULE_DECLARE(service_bluetooth, CONFIG_SERVICE_BLUETOOTH_LOG_LEVEL);
 
 static PBL_MUTEX_DEFINE(s_lock);
@@ -115,6 +119,14 @@ static void prv_handle_connect(const struct ble_gap_event *event) {
     return;
   }
 
+#ifdef CONFIG_MINIMED_SAKE
+  // The pump link is driver-private (the SAKE service tracks it): it must not take over the
+  // phone link's state, timers, or gateway role here.
+  if (minimed_sake_conn_is_pump(event->connect.conn_handle, &desc.peer_id_addr)) {
+    return;
+  }
+#endif
+
   PBL_LOG_INFO("Connected: handle %u, interval %u, latency %u, timeout %u", desc.conn_handle,
                desc.conn_itvl, desc.conn_latency, desc.supervision_timeout);
 
@@ -180,6 +192,12 @@ static void prv_handle_conn_update(const struct ble_gap_event *event) {
   if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) != 0) {
     return;
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (minimed_sake_conn_is_pump(event->conn_update.conn_handle, &desc.peer_id_addr)) {
+    return; // the pump link's interval timers are not the phone link's
+  }
+#endif
 
   PBL_LOG_INFO("Connection parameters: interval %u, latency %u, timeout %u", desc.conn_itvl,
                desc.conn_latency, desc.supervision_timeout);
