@@ -10,8 +10,10 @@
 
 #include "minimed_session.h"
 
-#include "drivers/rtc.h"
-#include "kernel/kernel_heap.h"
+#include <pbl/kernel/time.h>
+#include <pbl/kernel/heap.h>
+#include <pbl/services/time.h>
+#include <pbl/kernel/malloc.h>
 #include "minimed_annunciation.h"
 #include "minimed_basal_iob.h"
 #include "minimed_forecast.h"
@@ -109,7 +111,7 @@ static const uint8_t SRCP_GET_TAS[] = {0xFD, 0x03};
 #define FALLBACK_AFTER_SECS (6 * 60)
 static bool s_push_mode; // false until the first indication of this connection proves push
 
-// Exchange serialiser (spec: docs/superpowers/specs/2026-07-27-pump-push-design.md). The pump
+// Exchange serialiser (v40 0x101 push reads). The pump
 // exchanges (CGM poll, SRCP IOB read, IDD Status read, SRCP TAS read, SRCP Reset Status) each
 // span a request plus its response, share the reassembly buffers, and can be triggered
 // asynchronously by 0x101 pushes -- so exactly one is in flight at a time. s_op holds the
@@ -367,7 +369,7 @@ static int32_t prv_decode_medfloat16(uint16_t raw) {
 }
 
 // Bucket a CGM trend rate (tenths of mg/dL/min) into one of the protocol's TREND_* arrows. Per the
-// golden reference (medtronic_new/PythonPumpConnector cgm/measurement.py, quoting the 780G
+// golden reference (PythonPumpConnector cgm/measurement.py, quoting the 780G
 // manual): 1 arrow for 1-2 mg/dL/min, 2 arrows for 2-3, 3 arrows for more than 3 -- the pump's own
 // display never distinguishes further, so the top bucket maps to DOUBLE_*, not TRIPLE_* (the
 // protocol defines TRIPLE_* for other data sources with finer resolution; the pump just doesn't
@@ -472,7 +474,7 @@ static void prv_parse_and_show(void) {
       const uint32_t prev_ts = s_reading_ts;
       s_last_offset = offset;
       s_have_offset = true;
-      s_reading_ts = (uint32_t)rtc_get_time();
+      s_reading_ts = (uint32_t)pbl_realtime();
       s_reading_mgdl = below ? SG_FLOOR_MGDL : SG_CEILING_MGDL;
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
@@ -497,7 +499,7 @@ static void prv_parse_and_show(void) {
     s_hist_edge = 0; // a real number: the sensor is back in range
     s_last_offset = offset;
     s_have_offset = true;
-    s_reading_ts = (uint32_t)rtc_get_time();
+    s_reading_ts = (uint32_t)pbl_realtime();
     s_reading_mgdl = mgdl;
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
@@ -513,7 +515,7 @@ static void prv_parse_and_show(void) {
     // Same reading re-polled. Worth a line so the log still shows the link is alive, and the age
     // makes a stalled sensor obvious instead of looking like fresh data. Clamp at 0 rather than
     // letting an RTC step backwards print a nonsense six-digit age.
-    const uint32_t now = (uint32_t)rtc_get_time();
+    const uint32_t now = (uint32_t)pbl_realtime();
     const uint32_t age_min = (now > s_reading_ts) ? (now - s_reading_ts) / 60 : 0;
     snprintf(line, sizeof(line), "BG %ld.%ld same %lum", (long)(tenths / 10), (long)(tenths % 10),
              (unsigned long)age_min);
@@ -536,7 +538,7 @@ static void prv_parse_and_show(void) {
 
 // Parse a reassembled SRCP IOB response and forward it to the watchface. On a parse failure log
 // the leading bytes so an on-watch capture shows exactly what the pump returned (the first HW use
-// of encrypt-for-pump could reveal a framing/E2E surprise -- see PROGRESS.md risk register).
+// of encrypt-for-pump could reveal a framing/E2E surprise -- see .agents/PROGRESS.md risk register).
 static void prv_parse_iob(void) {
   int32_t iob_mu;
   if (!minimed_iob_parse_response(s_srcp, s_srcp_len, &iob_mu)) {
@@ -550,12 +552,9 @@ static void prv_parse_iob(void) {
   // for recovering the pump's decay curve (true-IOB investigation, 2026-08-17).
   PBL_LOG_INFO("minimed: IOB %ld mu", (long)iob_mu);
 
-  // Round milliunits to 0.1 IU. Integer math (no float printf on the watch).
+  // Round milliunits to 0.1 IU. Integer math (no float printf on the watch). Not in the on-watch
+  // log: one line a minute pushed everything else out of it.
   int32_t tenths = (iob_mu + 50) / 100;
-  char line[64];
-  snprintf(line, sizeof(line), "*** IOB %ld.%ld U ***", (long)(tenths / 10), (long)(tenths % 10));
-  minimed_sake_log(line);
-
   char iob_str[12]; // matches bg_str sizing; the sender clamps to its own IOB_STR_MAX
   snprintf(iob_str, sizeof(iob_str), "%ld.%ld", (long)(tenths / 10), (long)(tenths % 10));
   minimed_sake_sender_send_iob(iob_str); // forward to the watchface (no-op if it isn't running)
@@ -563,14 +562,10 @@ static void prv_parse_iob(void) {
   // Total IOB: the pump's number counts boluses only, so add the basal insulin still active. Only
   // once the backfill has loaded the last hours of delivery, or the basal part would be missing.
   if (s_basal_iob_ready) {
-    const int32_t basal_mu = minimed_basal_iob_mu(&s_basal_iob, (uint32_t)rtc_get_time());
+    const int32_t basal_mu = minimed_basal_iob_mu(&s_basal_iob, (uint32_t)pbl_realtime());
     const int32_t total_tenths = (iob_mu + basal_mu + 50) / 100;
     PBL_LOG_INFO("minimed: total IOB %ld mu = pump %ld + basal %ld", (long)(iob_mu + basal_mu),
                  (long)iob_mu, (long)basal_mu);
-    snprintf(line, sizeof(line), "tot %ld.%ld=%ld.%ld+%ld.%ld", (long)(total_tenths / 10),
-             (long)(total_tenths % 10), (long)(tenths / 10), (long)(tenths % 10),
-             (long)((basal_mu + 50) / 1000), (long)(((basal_mu + 50) / 100) % 10));
-    minimed_sake_log(line);
     snprintf(iob_str, sizeof(iob_str), "%ld.%ld", (long)(total_tenths / 10),
              (long)(total_tenths % 10));
     minimed_sake_sender_send_total_iob(iob_str);
@@ -631,7 +626,7 @@ static void prv_backfill_record(uint8_t rec_len) {
 
 // A live insulin, meal or basal record: stamped on arrival, like the meal shown on the watchface.
 static void prv_live_event(const MinimedHistEvent *ev) {
-  const uint32_t now = (uint32_t)rtc_get_time();
+  const uint32_t now = (uint32_t)pbl_realtime();
   minimed_forecast_event(now, ev->kind, ev->value);
   if (ev->kind == MinimedHistEventMicro) {
     minimed_basal_iob_add_micro(&s_basal_iob, now, ev->value);
@@ -645,13 +640,19 @@ static void prv_live_event(const MinimedHistEvent *ev) {
 // after the last one), so each is timed by when we learn of it -- seconds after it happened.
 static void prv_live_record(uint8_t rec_len) {
   MinimedHistMeal meal;
+  MinimedHistBgReading bg;
   MinimedHistInsulin ins;
   MinimedHistEvent ev = {0};
+  if (minimed_history_parse_bg_reading(s_hist, rec_len, &bg)) {
+    PBL_LOG_INFO("minimed: fingerstick %u mg/dL seq=%lu", (unsigned)bg.mgdl, (unsigned long)bg.seq);
+    minimed_sake_sender_send_bg_entry(bg.mgdl, (uint32_t)pbl_realtime());
+    return;
+  }
   if (minimed_history_parse_meal(s_hist, rec_len, &meal)) {
     if (meal.grams == 0)
       return; // the pump logs a Meal record for a bolus without carbs too
     PBL_LOG_INFO("minimed: meal %u g seq=%lu", (unsigned)meal.grams, (unsigned long)meal.seq);
-    minimed_sake_sender_send_meal(meal.grams, (uint32_t)rtc_get_time());
+    minimed_sake_sender_send_meal(meal.grams, (uint32_t)pbl_realtime());
     ev.kind = MinimedHistEventCarbs;
     ev.value = (float)meal.grams;
     prv_live_event(&ev);
@@ -705,7 +706,7 @@ static void prv_backfill_finish(void) {
                                     : (s_pump_clock_known ? s_pump_clock_offset : 0);
   const bool anchored = by_reading || s_pump_clock_known;
   // The window ends at the anchor: the reading, or the pump's "now".
-  const uint32_t window_end = by_reading ? newest : (uint32_t)((int32_t)rtc_get_time() + offset);
+  const uint32_t window_end = by_reading ? newest : (uint32_t)((int32_t)pbl_realtime() + offset);
 #define BF_TS(secs) ((uint32_t)((int32_t)(secs) - offset))
   const uint32_t window_secs = BACKFILL_WINDOW_MIN * 60u;
 
@@ -767,6 +768,9 @@ static void prv_backfill_finish(void) {
         // Every meal in the window, not just the newest -- the sender keeps all of them for the
         // watchface's meal list (KEY_MEAL_LIST) and the newest as the legacy single-meal fields.
         minimed_sake_sender_send_meal((uint16_t)(s_backfill_evalue[i] + 0.5f), ets);
+        break;
+      case MinimedHistEventBgReading:
+        minimed_sake_sender_send_bg_entry((uint16_t)(s_backfill_evalue[i] + 0.5f), ets);
         break;
       default:
         break;
@@ -834,7 +838,7 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
                  (unsigned)e->len);
     return; // the backfill waits for a live reading instead
   }
-  s_pump_clock_offset = (int32_t)(pump_secs - (uint32_t)rtc_get_time());
+  s_pump_clock_offset = (int32_t)(pump_secs - (uint32_t)pbl_realtime());
   s_pump_clock_known = true;
   PBL_LOG_INFO("minimed: pump clock %lu, offset %ld s: backfill anchored on it",
                (unsigned long)pump_secs, (long)s_pump_clock_offset);
@@ -916,7 +920,7 @@ static void prv_annunc_record_done(void) {
 
 // An inbound pump notification/indication on one of the characteristics the session uses.
 static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len, bool truncated) {
-  s_last_pump_traffic = (uint32_t)rtc_get_time(); // any pump notification = the link is alive
+  s_last_pump_traffic = (uint32_t)pbl_realtime(); // any pump notification = the link is alive
   if (truncated) {
     char line[32];
     snprintf(line, sizeof(line), "notify cut chr=%u", (unsigned)chr);
@@ -1172,7 +1176,7 @@ static void prv_op_complete(void) {
     minimed_task_timer_start(TimerDispatch, DISPATCH_DELAY_MS);
   }
   // Any completed exchange proves the pump responded to a request; record it as traffic.
-  s_last_pump_traffic = (uint32_t)rtc_get_time();
+  s_last_pump_traffic = (uint32_t)pbl_realtime();
   // The op is the unit of pump work: all of its state setters have run, so emit one frame.
   minimed_sake_sender_commit();
 }
@@ -1181,10 +1185,10 @@ static void prv_op_complete(void) {
 // re-toggle DUAL to free the phantom slot and re-arm the pump advert.
 static void prv_wd_timer(void) {
   if (minimed_sake_get_mode() == MinimedSakeModeDual && minimed_sake_pump_connected() &&
-      ((uint32_t)rtc_get_time() - s_last_pump_traffic) > PUMP_WD_NO_TRAFFIC_SECS) {
+      ((uint32_t)pbl_realtime() - s_last_pump_traffic) > PUMP_WD_NO_TRAFFIC_SECS) {
     minimed_sake_log("WD: pump silent, re-toggle");
     PBL_LOG_WRN("minimed: pump silent %us, re-toggling DUAL",
-                (unsigned)((uint32_t)rtc_get_time() - s_last_pump_traffic));
+                (unsigned)((uint32_t)pbl_realtime() - s_last_pump_traffic));
     minimed_sake_watchdog_retoggle();
   }
   minimed_task_timer_start(TimerWatchdog, 60 * 1000);
@@ -1251,7 +1255,7 @@ static void prv_sensor_reminder_notify_if_due(uint32_t now) {
 }
 
 static void prv_reminder_timer(void) {
-  const uint32_t now = (uint32_t)rtc_get_time();
+  const uint32_t now = (uint32_t)pbl_realtime();
   prv_sensor_reminder_notify_if_due(now);
   char pump_status[20];
   if (minimed_status_compose(pump_status, sizeof(pump_status))) {
@@ -1278,7 +1282,7 @@ static void prv_status_publish_if_done(uint8_t completed_op) {
   const uint8_t other = (completed_op == PEND_STATUS) ? PEND_TAS : PEND_STATUS;
   if (s_pending & other)
     return;
-  const uint32_t now = (uint32_t)rtc_get_time();
+  const uint32_t now = (uint32_t)pbl_realtime();
   prv_sensor_reminder_notify_if_due(now);
   if (s_idd_st.valid &&
       minimed_set_reminder_observe_reservoir(&s_set_reminder, s_idd_st.reservoir_mu, now)) {
@@ -1626,7 +1630,7 @@ static void prv_battery_read_done(const MinimedEvent *e) {
 #define HEAP_CALL_MIN_FREE 16800
 static void prv_heap_timer(void) {
   unsigned int used = 0, free_bytes = 0, max_free = 0;
-  heap_calc_totals(kernel_heap_get(), &used, &free_bytes, &max_free);
+  pbl_heap_stats(pbl_malloc_heap(), &used, &free_bytes, &max_free);
   if (max_free < HEAP_CALL_MIN_FREE) {
     PBL_LOG_WRN("minimed: heap free=%u max_free=%u, too little for a call", free_bytes, max_free);
   } else {
@@ -2197,7 +2201,7 @@ static void prv_link_up(void) {
   minimed_task_timer_stop(TimerDispatch);
   minimed_task_timer_stop(TimerOpTimeout);
   s_link_up = true;
-  s_last_pump_traffic = (uint32_t)rtc_get_time(); // fresh baseline; pump just connected
+  s_last_pump_traffic = (uint32_t)pbl_realtime(); // fresh baseline; pump just connected
   minimed_task_timer_start(TimerWatchdog, 60 * 1000);
   minimed_task_timer_start(TimerHeap, HEAP_LOG_INTERVAL_SECS * 1000);
   memset(s_have, 0, sizeof(s_have)); // re-discovered per connection; a stale one could alias
@@ -2231,7 +2235,7 @@ static void prv_link_up(void) {
   s_push_mode = false; // a reconnect re-subscribes and must re-prove push
   s_idd_st.valid = false;
   s_tas.valid = false;
-  // minimed_status.c state deliberately survives the reconnect (a warm-up countdown keeps
+  // minimed_status.c state deliberately survives the reconnect (a suspend count-up keeps
   // counting through a pump dropout); only the per-cycle parse structs reset here.
   // s_last_offset/s_have_offset deliberately survive a reconnect: the pump's Time Offset is
   // monotonic within a sensor session, so keeping it means the first read after a brief dropout is

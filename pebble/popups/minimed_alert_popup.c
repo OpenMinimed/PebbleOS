@@ -3,7 +3,7 @@
 
 #include "minimed_alert_popup.h"
 
-#include "drivers/rtc.h"
+#include <pbl/kernel/time.h>
 #include "kernel/event_loop.h"
 #include "pbl/services/notifications/notifications.h"
 #include "pbl/services/timeline/timeline.h"
@@ -58,7 +58,7 @@ static void prv_push_cb(void *unused) {
     };
 
     TimelineItem *item =
-        timeline_item_create_with_attributes(rtc_get_time(), 0, TimelineItemTypeNotification,
+        timeline_item_create_with_attributes(pbl_realtime(), 0, TimelineItemTypeNotification,
                                              LayoutIdNotification, &attr_list, &action_group);
     attribute_list_destroy_list(&attr_list);
     attribute_list_destroy_list(&dismiss_attr_list);

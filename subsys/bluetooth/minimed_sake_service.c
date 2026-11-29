@@ -26,7 +26,7 @@
 #include "minimed_transport_nimble.h"
 #include "nimble_type_conversions.h"
 #include "pbl/services/bluetooth/bluetooth_persistent_storage.h"
-#include "pbl/services/settings/settings_file.h"
+#include <pbl/settings/settings.h>
 #include "pbl/util/size.h"
 #include "popups/minimed_sake_ui.h"
 
@@ -104,49 +104,49 @@ static const char s_paired_setting_key[] = "paired";
 static const char s_pump_addr_key[] = "pumpaddr";
 
 static void prv_load_pump_paired(void) {
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     return; // no file yet -> stay unpaired (FE82)
   }
   uint8_t v = 0;
-  if (settings_file_get(&fd, s_paired_setting_key, sizeof(s_paired_setting_key), &v, sizeof(v)) ==
-      S_SUCCESS) {
+  if (pbl_settings_get(&fd, s_paired_setting_key, sizeof(s_paired_setting_key), &v, sizeof(v)) ==
+      0) {
     s_pump_paired = (v != 0);
   }
   // The pump's identity address rides along so the pump link is recognised (and, in NORMAL,
   // rejected) even right after a cold boot, before the first handshake of the boot.
   ble_addr_t addr;
-  if (settings_file_get(&fd, s_pump_addr_key, sizeof(s_pump_addr_key), (uint8_t *)&addr,
-                        sizeof(addr)) == S_SUCCESS) {
+  if (pbl_settings_get(&fd, s_pump_addr_key, sizeof(s_pump_addr_key), (uint8_t *)&addr,
+                        sizeof(addr)) == 0) {
     s_pump_id_addr = addr;
     s_pump_addr_known = true;
     s_pump_addr_persisted = true;
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 // Flash write deferred to KernelMain: the flag flips on the BT host task (handshake) or the app
 // task (forget), neither of which should block on filesystem I/O.
 static void prv_store_pump_paired_cb(void *data) {
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     minimed_sake_log_evt("persist open fail");
     return;
   }
   uint8_t v = (data != NULL) ? 1 : 0;
-  if (settings_file_set(&fd, s_paired_setting_key, sizeof(s_paired_setting_key), &v, sizeof(v)) !=
-      S_SUCCESS) {
+  if (pbl_settings_set(&fd, s_paired_setting_key, sizeof(s_paired_setting_key), &v, sizeof(v)) !=
+      0) {
     minimed_sake_log_evt("persist set fail");
   }
   if (s_pump_addr_known) {
-    if (settings_file_set(&fd, s_pump_addr_key, sizeof(s_pump_addr_key), (uint8_t *)&s_pump_id_addr,
-                          sizeof(s_pump_id_addr)) != S_SUCCESS) {
+    if (pbl_settings_set(&fd, s_pump_addr_key, sizeof(s_pump_addr_key), (uint8_t *)&s_pump_id_addr,
+                          sizeof(s_pump_id_addr)) != 0) {
       minimed_sake_log_evt("persist addr fail");
     } else {
       s_pump_addr_persisted = true;
     }
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 static void prv_set_pump_paired(bool paired) {

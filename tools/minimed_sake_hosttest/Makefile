@@ -3,11 +3,11 @@
 #   make        # build + run all known-answer + captured-trace checks
 #
 # Compiles the SAME module source that the firmware compiles (all of
-# fw/services/minimed/core, which has no PebbleOS or NimBLE dependency) so
+# pebble/services/minimed/core, which has no PebbleOS or NimBLE dependency) so
 # there is a single source of truth. -DSAKE_TEST_HOOKS exposes the internal CMAC / SeqCrypt for
 # the KATs. See .agents/PROGRESS.md (code map) for the current layout.
 
-MOD := ../../fw/services/minimed/core
+MOD := ../../pebble/services/minimed/core
 CFLAGS := -std=c99 -Wall -Wextra -O2 -DSAKE_TEST_HOOKS -I$(MOD)
 SRC := $(wildcard $(MOD)/*.c) test_sake.c
 

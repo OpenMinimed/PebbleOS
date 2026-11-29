@@ -145,7 +145,7 @@ inside them are relative to the repository root:
 ```
 
 - Needs a committed tree: the build identity is the commit (`--allow-dirty` overrides).
-- Runs `pbl configure/build/bundle` in the Docker image `pebbleos-minimed:v10` (built on first use
+- Runs `pbl configure/build/bundle` in the Docker image `pebbleos-minimed:v13` (built on first use
   from `tools/minimed/Dockerfile`), one build directory per board and slot (`build-asterix`,
   `build-pt2-slot0`, `build-pt2-slot1`, `build-getafix-slot0`, `build-getafix-slot1`). Every run
   reconfigures, so a Kconfig change needs no flag.
@@ -178,14 +178,14 @@ inside them are relative to the repository root:
 
   ```sh
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":/pebbleos -w /pebbleos \
-    pebbleos-minimed:v10 bash -lc "pbl test --no-images"
+    pebbleos-minimed:v13 bash -lc "pbl test --no-images"
   ```
 
   `pbl test` builds into `build-test/`, so it never touches a firmware build. `--no-images` skips
   the slow image fixtures; the rendering suites then fail, which is expected. `-R REGEX` selects
   tests by name.
 - Docker image with everything preinstalled (pip requirements, SDL2 for QEMU, toolchain and QEMU
-  on `PATH`): `docker build -t pebbleos-minimed:v10 -f tools/minimed/Dockerfile .`. Use it in
+  on `PATH`): `docker build -t pebbleos-minimed:v13 -f tools/minimed/Dockerfile .`. Use it in
   place of the CI image for local builds and emulator runs, with
   `-u "$(id -u):$(id -g)" -e HOME=/tmp/home` so build outputs stay yours.
 
@@ -257,7 +257,7 @@ again; a refused connection on port 9000 means that.
   `tools/analyze_coredump.py <elf> <core>`, using the archived ELF whose build ID matches the core
   (`arm-none-eabi-readelf -n <elf>`); the dump can be from an older build than the running one.
   The host has neither `construct` nor an ARM GDB, so run `tools/readcore.py` and
-  `arm-none-eabi-gdb` (`/opt/pebbleos-sdk/arm-none-eabi/bin`) inside `pebbleos-minimed:v10`.
+  `arm-none-eabi-gdb` (`/opt/pebbleos-sdk/arm-none-eabi/bin`) inside `pebbleos-minimed:v13`.
 - The on-watch log (MiniMed app) shows the last few `minimed_sake_log` lines without a phone.
 
 ### Watchface (separate repo)

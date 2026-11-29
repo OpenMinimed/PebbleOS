@@ -13,7 +13,7 @@
 #include "minimed_task.h"
 #include "minimed_transport.h"
 #include "minimed_transport_nimble.h"
-#include "pbl/services/new_timer/new_timer.h"
+#include <pbl/kernel/timer.h>
 #include "popups/minimed_sake_ui.h"
 
 #include <string.h>
@@ -27,7 +27,8 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 #define CIPHER_PAD 3 // the real SeqCrypt trailer length
 
 static bool s_connected;
-static TimerID s_link_timer;
+static struct pbl_timer s_link_timer;
+static bool s_timer_started;
 
 static void prv_post(MinimedEventType type, MinimedChr chr, uint8_t tag, const uint8_t *data,
                      uint16_t len) {
@@ -39,19 +40,20 @@ static void prv_post(MinimedEventType type, MinimedChr chr, uint8_t tag, const u
   minimed_task_post(&e);
 }
 
-static void prv_link_timer_cb(void *unused) {
+static void prv_link_timer_cb(struct pbl_timer *unused) {
   s_connected = true;
   PBL_LOG_INFO("fake pump: link up");
   prv_post(MinimedEventLinkUp, MinimedChrCount, 0, NULL, 0);
 }
 
 void minimed_fake_pump_start(void) {
-  if (s_link_timer) {
+  if (s_timer_started) {
     return; // runs again on every Bluetooth off/on
   }
   minimed_task_init();
-  s_link_timer = new_timer_create();
-  new_timer_start(s_link_timer, LINK_UP_MS, prv_link_timer_cb, NULL, 0);
+  s_timer_started = true;
+  pbl_timer_init(&s_link_timer, prv_link_timer_cb);
+  pbl_timer_start(&s_link_timer, PBL_MSEC(LINK_UP_MS));
   PBL_LOG_INFO("fake pump: MiniMed task started, link up in %d ms", LINK_UP_MS);
 }
 

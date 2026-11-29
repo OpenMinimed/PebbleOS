@@ -4,7 +4,7 @@
 #include "minimed_settings.h"
 
 #include "kernel/event_loop.h"
-#include "pbl/services/settings/settings_file.h"
+#include <pbl/settings/settings.h>
 
 #include <pbl/logging/logging.h>
 
@@ -38,32 +38,32 @@ static uint8_t s_alerts_mask =
 static uint8_t s_features_off;
 
 void minimed_settings_init(void) {
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     return; // no file yet -> the default above stands
   }
   uint8_t v;
-  if (settings_file_get(&fd, s_alerts_key, sizeof(s_alerts_key), &v, sizeof(v)) == S_SUCCESS) {
+  if (pbl_settings_get(&fd, s_alerts_key, sizeof(s_alerts_key), &v, sizeof(v)) == 0) {
     s_alerts_mask = v;
   }
-  if (settings_file_get(&fd, s_features_off_key, sizeof(s_features_off_key), &v, sizeof(v)) ==
-      S_SUCCESS) {
+  if (pbl_settings_get(&fd, s_features_off_key, sizeof(s_features_off_key), &v, sizeof(v)) ==
+      0) {
     s_features_off = v;
-  } else if (settings_file_get(&fd, s_old_features_key, sizeof(s_old_features_key), &v,
-                               sizeof(v)) == S_SUCCESS) {
+  } else if (pbl_settings_get(&fd, s_old_features_key, sizeof(s_old_features_key), &v,
+                               sizeof(v)) == 0) {
     s_features_off = (v & MINIMED_FEATURE_HYPO) ? 0 : MINIMED_FEATURE_HYPO;
   }
-  settings_file_get(&fd, s_set_started_key, sizeof(s_set_started_key), &s_set_started_at,
+  pbl_settings_get(&fd, s_set_started_key, sizeof(s_set_started_key), &s_set_started_at,
                     sizeof(s_set_started_at));
-  settings_file_get(&fd, s_set_notified_key, sizeof(s_set_notified_key),
+  pbl_settings_get(&fd, s_set_notified_key, sizeof(s_set_notified_key),
                     &s_set_last_notification_day, sizeof(s_set_last_notification_day));
-  settings_file_get(&fd, s_sensor_start_key, sizeof(s_sensor_start_key), &s_sensor_start,
+  pbl_settings_get(&fd, s_sensor_start_key, sizeof(s_sensor_start_key), &s_sensor_start,
                     sizeof(s_sensor_start));
-  settings_file_get(&fd, s_sensor_duration_key, sizeof(s_sensor_duration_key), &s_sensor_duration,
+  pbl_settings_get(&fd, s_sensor_duration_key, sizeof(s_sensor_duration_key), &s_sensor_duration,
                     sizeof(s_sensor_duration));
-  settings_file_get(&fd, s_sensor_notified_key, sizeof(s_sensor_notified_key), &s_sensor_notified,
+  pbl_settings_get(&fd, s_sensor_notified_key, sizeof(s_sensor_notified_key), &s_sensor_notified,
                     sizeof(s_sensor_notified));
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 uint8_t minimed_settings_get_alerts(void) {
@@ -89,15 +89,15 @@ bool minimed_settings_hypo_dnd_bypass_enabled(void) {
 // Flash writes are deferred to KernelMain so the app's menu never waits on filesystem I/O.
 static void prv_store_alerts_cb(void *data) {
   const uint8_t v = (uint8_t)(uintptr_t)data;
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     PBL_LOG_WRN("minimed: settings persist open fail");
     return;
   }
-  if (settings_file_set(&fd, s_alerts_key, sizeof(s_alerts_key), &v, sizeof(v)) != S_SUCCESS) {
+  if (pbl_settings_set(&fd, s_alerts_key, sizeof(s_alerts_key), &v, sizeof(v)) != 0) {
     PBL_LOG_WRN("minimed: settings persist set fail");
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 void minimed_settings_set_alerts(uint8_t mask) {
@@ -115,16 +115,16 @@ bool minimed_settings_feature_enabled(uint8_t feature) {
 
 static void prv_store_features_cb(void *data) {
   const uint8_t v = (uint8_t)(uintptr_t)data;
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     PBL_LOG_WRN("minimed: settings persist open fail");
     return;
   }
-  if (settings_file_set(&fd, s_features_off_key, sizeof(s_features_off_key), &v, sizeof(v)) !=
-      S_SUCCESS) {
+  if (pbl_settings_set(&fd, s_features_off_key, sizeof(s_features_off_key), &v, sizeof(v)) !=
+      0) {
     PBL_LOG_WRN("minimed: settings persist set fail");
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 void minimed_settings_set_features(uint8_t mask) {
@@ -138,20 +138,20 @@ void minimed_settings_set_features(uint8_t mask) {
 }
 
 static void prv_store_set_reminder_cb(void *unused) {
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     PBL_LOG_WRN("minimed: reminder persist open fail");
     return;
   }
-  const status_t start_rc = settings_file_set(&fd, s_set_started_key, sizeof(s_set_started_key),
+  const int start_rc = pbl_settings_set(&fd, s_set_started_key, sizeof(s_set_started_key),
                                               &s_set_started_at, sizeof(s_set_started_at));
-  const status_t notified_rc =
-      settings_file_set(&fd, s_set_notified_key, sizeof(s_set_notified_key),
+  const int notified_rc =
+      pbl_settings_set(&fd, s_set_notified_key, sizeof(s_set_notified_key),
                         &s_set_last_notification_day, sizeof(s_set_last_notification_day));
-  if (start_rc != S_SUCCESS || notified_rc != S_SUCCESS) {
+  if (start_rc != 0 || notified_rc != 0) {
     PBL_LOG_WRN("minimed: reminder persist set fail");
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 void minimed_settings_get_set_reminder(uint32_t *set_started_at, uint32_t *last_notification_day) {
@@ -169,23 +169,23 @@ void minimed_settings_set_set_reminder(uint32_t set_started_at, uint32_t last_no
 }
 
 static void prv_store_sensor_reminder_cb(void *unused) {
-  SettingsFile fd;
-  if (settings_file_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != S_SUCCESS) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
     PBL_LOG_WRN("minimed: sensor reminder persist open fail");
     return;
   }
-  const status_t start_rc = settings_file_set(&fd, s_sensor_start_key, sizeof(s_sensor_start_key),
+  const int start_rc = pbl_settings_set(&fd, s_sensor_start_key, sizeof(s_sensor_start_key),
                                               &s_sensor_start, sizeof(s_sensor_start));
-  const status_t duration_rc =
-      settings_file_set(&fd, s_sensor_duration_key, sizeof(s_sensor_duration_key),
+  const int duration_rc =
+      pbl_settings_set(&fd, s_sensor_duration_key, sizeof(s_sensor_duration_key),
                         &s_sensor_duration, sizeof(s_sensor_duration));
-  const status_t notified_rc =
-      settings_file_set(&fd, s_sensor_notified_key, sizeof(s_sensor_notified_key),
+  const int notified_rc =
+      pbl_settings_set(&fd, s_sensor_notified_key, sizeof(s_sensor_notified_key),
                         &s_sensor_notified, sizeof(s_sensor_notified));
-  if (start_rc != S_SUCCESS || duration_rc != S_SUCCESS || notified_rc != S_SUCCESS) {
+  if (start_rc != 0 || duration_rc != 0 || notified_rc != 0) {
     PBL_LOG_WRN("minimed: sensor reminder persist set fail");
   }
-  settings_file_close(&fd);
+  pbl_settings_close(&fd);
 }
 
 void minimed_settings_get_sensor_reminder(uint32_t *session_start, uint16_t *duration_minutes,

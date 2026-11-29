@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Pal Marci */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-// Stand-ins for fw/services/voice and fw/services/voice_endpoint when CONFIG_MINIMED_STUB_VOICE
+// Stand-ins for pebble/services/voice and pebble/services/voice_endpoint when CONFIG_MINIMED_STUB_VOICE
 // leaves them out. Dictation fails the way it does on a board without a microphone: the session
 // never starts, and the dictation window reports DictationSessionStatusFailureInternalError.
 

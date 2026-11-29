@@ -163,7 +163,7 @@ static void prv_add_ble_remotes(SettingsBluetoothData *data) {
     // is a gateway, so nothing is ever removed.
     if (!bt_persistent_storage_is_ble_ancs_bonding(remote->ble.bonding)) {
       list_remove(&remote->list_node, &data->remote_list_head, NULL);
-      task_free(remote);
+      app_free(remote);
       remote = next;
       continue;
     }

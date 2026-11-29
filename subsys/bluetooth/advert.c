@@ -649,9 +649,7 @@ static int prv_handle_pairing_request_event(struct ble_gap_event *event) {
 }
 
 static int prv_handle_repeat_pairing_event(struct ble_gap_event *event) {
-// The MiniMed pump link uses legacy Just Works, which otherwise disables repeat pairing and leaves a
-// stale bond in a connect/terminate loop. Enable it so a repeat pairing deletes the bond.
-#if defined(CONFIG_BT_REPEAT_PAIRING_ALWAYS) || defined(CONFIG_MINIMED_SAKE) || \
+#if defined(CONFIG_BT_REPEAT_PAIRING_ALWAYS) || \
     (MYNEWT_VAL(BLE_SM_SC_ONLY) && (MYNEWT_VAL(BLE_SM_IO_CAP) == BLE_HS_IO_DISPLAY_YESNO))
   struct ble_gap_conn_desc desc;
   int ret;

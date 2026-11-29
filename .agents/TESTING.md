@@ -34,7 +34,7 @@ The streamlined loop for iterating on the MiniMed firmware. See `PROGRESS.md` fo
   at all if `HEAD` is sitting exactly on one, e.g. rebuilding an unchanged commit on the obelix path).
 - Shares to the phone over **adb** (`/sdcard/Download`), falling back to kdeconnect, only when
   `--push` is given.
-- Builds with CMake (`pbl configure/build/bundle`) in the `pebbleos-minimed:v10` Docker image
+- Builds with CMake (`pbl configure/build/bundle`) in the `pebbleos-minimed:v13` Docker image
   (`tools/minimed/Dockerfile`: the official CI image plus the Python requirements and SDL2, built
   on first use), one build directory per board and slot (`build-asterix`, `build-pt2-slot0`,
   `build-pt2-slot1`, `build-getafix-slot0`, `build-getafix-slot1`). Every run reconfigures, which

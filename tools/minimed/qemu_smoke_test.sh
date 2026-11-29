@@ -9,7 +9,7 @@
 #   tools/minimed/qemu_smoke_test.sh [seconds]     (default 200)
 #
 # Builds qemu_emery with CONFIG_MINIMED_SAKE into build-qemu/ (override with BUILD_DIR), apart
-# from the build/ the real boards use. Uses the pebbleos-minimed:v10 image if it exists (see
+# from the build/ the real boards use. Uses the pebbleos-minimed:v13 image if it exists (see
 # tools/minimed/Dockerfile), else the CI image plus the missing packages. Leaves the serial logs in
 # $BUILD_DIR/qemu_uart{1,2,3}.log and a screenshot in $BUILD_DIR/qemu_shot.ppm.
 
@@ -18,11 +18,11 @@ cd "$(dirname "$0")/../.."
 SECS=${1:-200}
 BUILD_DIR=${BUILD_DIR:-build-qemu}
 
-if docker image inspect pebbleos-minimed:v10 >/dev/null 2>&1; then
-  IMAGE=pebbleos-minimed:v10
+if docker image inspect pebbleos-minimed:v13 >/dev/null 2>&1; then
+  IMAGE=pebbleos-minimed:v13
   SETUP=':'
 else
-  IMAGE=ghcr.io/coredevices/pebbleos-docker:v10
+  IMAGE=ghcr.io/coredevices/pebbleos-docker:v13
   SETUP='git config --global --add safe.directory /pebbleos
     (apt-get update -qq && apt-get install -y -qq libsdl2-2.0-0) >/dev/null 2>&1
     pip install -r requirements.txt >/dev/null 2>&1
@@ -67,7 +67,7 @@ if grep -iE 'ASSERT|CROAK|hard ?fault|watchdog|stuck|queue full|took [0-9]+ ms' 
   echo 'FAIL: see above'
   exit 1
 fi
-BOOTS=$(grep -c 'Firmware version' <<<"$TEXT" || true)
+BOOTS=$(grep -c 'Commit: ' <<<"$TEXT" || true)
 if [ "$BOOTS" != 1 ]; then
   echo "FAIL: booted $BOOTS times"
   exit 1

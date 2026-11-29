@@ -5,6 +5,8 @@
 
 #include "pebble_glucose_protocol.h"
 
+#include <pbl/pp/session.h>
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -108,3 +110,6 @@ void minimed_sake_sender_send_trend_arrow(bool valid, uint8_t trend);
 //! Build and inject one frame for the state set since the last push. Called once per completed read
 //! op (and on a pump-link transition); no-op when nothing changed.
 void minimed_sake_sender_commit(void);
+
+//! The loopback session if it claims the foreground watchface, else NULL.
+struct pbl_pp_session *minimed_sake_sender_get_session(void);

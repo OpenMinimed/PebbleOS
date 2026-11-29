@@ -12,9 +12,9 @@
 #include "applib/ui/menu_layer.h"
 #include "applib/ui/recognizer/swipe.h"
 #include "applib/ui/ui.h"
-#include "kernel/pbl_malloc.h"
+#include <pbl/kernel/malloc.h>
+#include <applib/app_malloc.h>
 #include "minimed_settings.h"
-#include "pbl/services/bluetooth/bluetooth_persistent_storage.h"
 #include "pbl/util/size.h"
 #include "popups/minimed_sake_ui.h"
 #include "process_state/app_state/app_state.h"
@@ -27,12 +27,6 @@
 
 #define SAKE_APP_REFRESH_MS      400
 #define SAKE_APP_MENU_REFRESH_MS 1000
-
-//! Re-read the bond inventory every Nth refresh. Reading it opens the bonding settings file, so
-//! doing it at the full 400 ms rate would mean flash reads 2.5x a second for the whole time the
-//! log is open. Bond state changes only on a pair/forget, so a few seconds of lag on a
-//! diagnostic line costs nothing.
-#define SAKE_APP_BOND_REFRESH_EVERY 10
 
 //! One on/off row in a submenu: a bit in the alerts or the features settings mask.
 typedef struct {
@@ -64,10 +58,6 @@ typedef struct {
   AppTimer *timer;
   Recognizer *swipe_recognizer;
   char buf[640];
-  uint8_t bond_refresh_countdown;
-  uint8_t bond_gateway;
-  uint8_t bond_non_gateway;
-  uint8_t bond_deleted;
 } LogWindow;
 
 typedef struct {
@@ -127,19 +117,25 @@ static void prv_log_refresh(LogWindow *log) {
   const char *ver = TINTIN_METADATA.version_short;
   const bool has_ver = (ver[0] != '\0');
 
-  // Bond inventory: gw = phone bonds, pmp = pump (non-gateway) bonds, del = non-gateway bonds
-  // deleted since boot. "FE81" above with pmp0 is the FE81/FE82 mismatch; pmp0 with del1 means
-  // something pruned the pump bond; pmp0 with del0 means it was never stored.
-  if (log->bond_refresh_countdown == 0) {
-    bt_persistent_storage_get_ble_bonding_counts(&log->bond_gateway, &log->bond_non_gateway,
-                                                 &log->bond_deleted);
-    log->bond_refresh_countdown = SAKE_APP_BOND_REFRESH_EVERY;
+  // Forecast score since boot, pinned here because the session's "rmse ..." ring line scrolls out
+  // of the 14-line log on the next reconnect. rmse = forecast RMSE, cf = carry-forward baseline
+  // RMSE, both in tenths of mg/dL; n = scored forecasts; "rmse n0" before the first score. No line
+  // in a build without the forecast.
+  char score[48] = "";
+#ifdef CONFIG_MINIMED_PREDICTOR
+  uint32_t rmse_x10, cf_x10, n;
+  minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
+  if (n == 0) {
+    snprintf(score, sizeof(score), "rmse n0\n");
+  } else {
+    snprintf(score, sizeof(score), "rmse%lu.%lu cf%lu.%lu n%lu\n", (unsigned long)(rmse_x10 / 10),
+             (unsigned long)(rmse_x10 % 10), (unsigned long)(cf_x10 / 10),
+             (unsigned long)(cf_x10 % 10), (unsigned long)n);
   }
-  log->bond_refresh_countdown--;
+#endif
 
-  snprintf(log->buf, sizeof(log->buf), "%s%s%s\nbond gw%u pmp%u del%u\n%s", has_ver ? ver : "",
-           has_ver ? " " : "", mode, log->bond_gateway, log->bond_non_gateway, log->bond_deleted,
-           minimed_sake_get_log());
+  snprintf(log->buf, sizeof(log->buf), "%s%s%s\n%s%s", has_ver ? ver : "", has_ver ? " " : "", mode,
+           score, minimed_sake_get_log());
   text_layer_set_text(&log->text, log->buf);
 }
 
@@ -166,7 +162,6 @@ static void prv_log_load(Window *window) {
   log->swipe_recognizer =
       swipe_recognizer_create(prv_log_swipe_handler, NULL, SwipeDirection_Right);
   window_attach_recognizer(window, log->swipe_recognizer);
-  log->bond_refresh_countdown = 0;
   prv_log_refresh(log);
   log->timer = app_timer_register(SAKE_APP_REFRESH_MS, prv_log_timer_cb, log);
 }

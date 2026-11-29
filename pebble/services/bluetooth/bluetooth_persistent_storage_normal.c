@@ -1105,14 +1105,14 @@ typedef struct {
   uint8_t non_gateway;
 } BleBondingCountsItrData;
 
-static bool prv_count_ble_bondings_itr(SettingsFile *file, SettingsRecordInfo *info,
-                                       void *context) {
+static bool prv_count_ble_bondings_itr(struct pbl_settings_file *file,
+                                       struct pbl_settings_record *info, void *context) {
   if (info->val_len == 0 || info->key_len != sizeof(pbl_bt_bonding_id_t)) {
     return true;
   }
 
   BtPersistBondingData stored_data;
-  info->get_val(file, (uint8_t *)&stored_data, MIN((unsigned)info->val_len, sizeof(stored_data)));
+  pbl_settings_read_val(file, (uint8_t *)&stored_data, MIN(info->val_len, sizeof(stored_data)));
   if (stored_data.type != BtPersistBondingTypeBLE) {
     return true;
   }

@@ -3,12 +3,13 @@
 
 #include "minimed_task.h"
 
-#include "drivers/rtc.h"
+#include <pbl/kernel/time.h>
 #include "kernel/pebble_tasks.h"
 #include "minimed_session.h"
 #include "pbl/mcu/fpu.h"
-#include "pbl/services/new_timer/new_timer.h"
+#include <pbl/kernel/timer.h>
 
+#include <pbl/kernel/assert.h>
 #include <pbl/kernel/msgq.h>
 #include <pbl/kernel/thread.h>
 #include <pbl/logging/logging.h>
@@ -46,7 +47,7 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 static PBL_MSGQ_DEFINE(s_queue, sizeof(MinimedEvent), QUEUE_DEPTH);
 PBL_THREAD_STACK_DEFINE(s_stack, STACK_BYTES);
 static bool s_started;
-static TimerID s_timers[MINIMED_TIMER_COUNT];
+static struct pbl_timer s_timers[MINIMED_TIMER_COUNT];
 static uint32_t s_dropped;
 
 // A timer can fire and queue its event just before the session stops or restarts it. Each start
@@ -67,10 +68,10 @@ static void prv_task_main(void *unused) {
         !prv_timer_event_is_current(&s_event)) {
       continue;
     }
-    const RtcTicks start = rtc_get_ticks();
+    const uint64_t start = pbl_uptime_ticks();
     minimed_session_handle_event(&s_event);
     mcu_fpu_cleanup(); // the models use the FPU; don't carry its context into the next wait
-    const uint32_t ms = (uint32_t)(((rtc_get_ticks() - start) * 1000) / RTC_TICKS_HZ);
+    const uint32_t ms = (uint32_t)(((pbl_uptime_ticks() - start) * 1000) / PBL_TICK_HZ);
     if (ms >= SLOW_EVENT_MS) {
       PBL_LOG_WRN("minimed: event type %u took %lu ms", (unsigned)s_event.type, (unsigned long)ms);
     }
@@ -81,13 +82,13 @@ static void prv_task_main(void *unused) {
   }
 }
 
-// Runs on the NewTimers task. `data` packs the timer id (low byte) and its generation.
-static void prv_timer_cb(void *data) {
-  const uintptr_t packed = (uintptr_t)data;
+// Runs in the tick ISR, so it only queues the event. The timer id is its index in s_timers.
+static void prv_timer_cb(struct pbl_timer *timer) {
+  const uint8_t id = (uint8_t)(timer - s_timers);
   const MinimedEvent event = {
     .type = MinimedEventTimer,
-    .tag = (uint8_t)packed,
-    .len = (uint8_t)(packed >> 8), // the generation; timer events carry no data
+    .tag = id,
+    .len = s_timer_gen[id], // the generation; timer events carry no data
   };
   minimed_task_post(&event);
 }
@@ -99,14 +100,8 @@ void minimed_task_init(void) {
   // Synchronously, before anything can post: the settings must be loaded before the first
   // watchface announcement can change them.
   minimed_session_init();
-  // Fail soft: without its timers the pump link just stays off. Nothing here may take the watch
-  // down with it.
   for (unsigned i = 0; i < MINIMED_TIMER_COUNT; i++) {
-    s_timers[i] = new_timer_create();
-    if (s_timers[i] == TIMER_INVALID_ID) {
-      PBL_LOG_ERR("minimed: no timers, pump link disabled");
-      return;
-    }
+    pbl_timer_init(&s_timers[i], prv_timer_cb);
   }
   s_started = true;
   struct pbl_thread_attr attr = {
@@ -117,7 +112,9 @@ void minimed_task_init(void) {
     .stack = s_stack,
     .stack_size = sizeof(s_stack),
   };
-  pebble_task_create(PebbleTask_Minimed, &attr);
+  static struct pbl_thread s_thread;
+  PBL_ASSERTN(pbl_thread_create(&s_thread, &attr) == 0);
+  pebble_task_register(PebbleTask_Minimed, &s_thread);
 }
 
 bool minimed_task_post(const MinimedEvent *event) {
@@ -137,13 +134,13 @@ bool minimed_task_post(const MinimedEvent *event) {
 void minimed_task_timer_start(uint8_t timer, uint32_t ms) {
   if (timer >= MINIMED_TIMER_COUNT || !s_started)
     return;
-  const uint8_t gen = ++s_timer_gen[timer];
-  new_timer_start(s_timers[timer], ms, prv_timer_cb, (void *)(uintptr_t)(timer | (gen << 8)), 0);
+  s_timer_gen[timer]++;
+  pbl_timer_start(&s_timers[timer], PBL_MSEC(ms));
 }
 
 void minimed_task_timer_stop(uint8_t timer) {
   if (timer >= MINIMED_TIMER_COUNT || !s_started)
     return;
   s_timer_gen[timer]++;
-  new_timer_stop(s_timers[timer]);
+  pbl_timer_stop(&s_timers[timer]);
 }

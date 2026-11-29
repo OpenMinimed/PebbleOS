@@ -5,12 +5,12 @@
 
 #include "applib/app_message/app_message_internal.h"
 #include "comm/bt_lock.h"
-#include "drivers/rtc.h"
+#include <pbl/kernel/time.h>
 #include "kernel/event_loop.h"
 #include "minimed_glucose_announce.h"
 #include "minimed_graph.h"
-#include "pbl/services/comm_session/protocol.h"
-#include "pbl/services/comm_session/session_transport.h"
+#include <pbl/pp/protocol.h>
+#include <pbl/pp/transport.h>
 #include "pbl/util/size.h"
 #include "pbl/util/uuid.h"
 #include "pebble_glucose_protocol.h"
@@ -79,11 +79,7 @@ static const Uuid s_no_claim_uuid = UUID_SYSTEM;
 
 // All state below is only touched on KernelMain (every entry point marshals there), except the
 // string/timestamp pair which is written before the marshal -- see minimed_sake_sender_send_bg.
-typedef struct {
-  Transport *unused;
-} LoopbackTransport;
-static LoopbackTransport s_transport;
-static CommSession *s_session;
+static struct pbl_pp_session *s_session;
 static uint8_t s_txn;
 static char s_bg_str[BG_STR_MAX];
 static uint32_t s_bg_timestamp;
@@ -149,12 +145,12 @@ static bool s_dirty;
 #define PUSH_COALESCE_MS 150
 static uint32_t s_last_push_ticks;
 
-// The one outbound frame: [PebbleProtocolHeader][AppMessagePush ... dictionary]. Static rather
+// The one outbound frame: [struct pbl_pp_header][AppMessagePush ... dictionary]. Static rather
 // than two nested stack buffers -- with the graph blob that pair came to ~500 B of KernelMain
 // stack. Every writer runs on KernelMain, so there is no concurrent use to guard against.
 static uint8_t
-    s_frame[sizeof(PebbleProtocolHeader) + offsetof(AppMessagePush, dictionary) + WF_DICT_MAX];
-#define FRAME_PAYLOAD (s_frame + sizeof(PebbleProtocolHeader))
+    s_frame[sizeof(struct pbl_pp_header) + offsetof(AppMessagePush, dictionary) + WF_DICT_MAX];
+#define FRAME_PAYLOAD (s_frame + sizeof(struct pbl_pp_header))
 
 // -- Outbound (watchface -> us): drain the send queue, detect the "ready" ping -----------------
 
@@ -168,14 +164,14 @@ static uint8_t
 static void prv_handle_watchface_push(uint8_t txn, const Uuid *uuid, const uint8_t *dict,
                                       uint16_t dict_len, bool truncated);
 
-static void prv_send_next(Transport *transport) {
-  if (!s_session) {
+static void prv_send_next(struct pbl_pp_session *session) {
+  if (!s_session || session != s_session) {
     return;
   }
-  size_t remaining = comm_session_send_queue_get_length(s_session);
-  while (remaining >= sizeof(PebbleProtocolHeader)) {
-    PebbleProtocolHeader hdr;
-    comm_session_send_queue_copy(s_session, 0, sizeof(hdr), (uint8_t *)&hdr);
+  size_t remaining = pbl_pp_session_send_queue_length(s_session);
+  while (remaining >= sizeof(struct pbl_pp_header)) {
+    struct pbl_pp_header hdr;
+    pbl_pp_session_send_queue_copy(s_session, 0, sizeof(hdr), (uint8_t *)&hdr);
     const uint16_t payload_len = pbl_be16_to_cpu(hdr.length);
     const uint16_t endpoint = pbl_be16_to_cpu(hdr.endpoint_id);
     const size_t frame_len = sizeof(hdr) + payload_len;
@@ -184,30 +180,30 @@ static void prv_send_next(Transport *transport) {
     }
     if (endpoint == APP_MESSAGE_ENDPOINT_ID && payload_len >= sizeof(AppMessageHeader)) {
       AppMessageHeader msg;
-      comm_session_send_queue_copy(s_session, sizeof(hdr), sizeof(msg), (uint8_t *)&msg);
+      pbl_pp_session_send_queue_copy(s_session, sizeof(hdr), sizeof(msg), (uint8_t *)&msg);
       if (msg.command == CMD_PUSH && payload_len >= offsetof(AppMessagePush, dictionary)) {
         // Copy out the UUID + as much of the dictionary as an announcement could possibly be.
         // A longer message is not one (ours is 3 tuples, ~28 B), but say so rather than letting
         // the parse fail on our own truncation -- see prv_handle_watchface_push.
         Uuid uuid;
-        comm_session_send_queue_copy(s_session, sizeof(hdr) + offsetof(AppMessagePush, uuid),
+        pbl_pp_session_send_queue_copy(s_session, sizeof(hdr) + offsetof(AppMessagePush, uuid),
                                      sizeof(uuid), (uint8_t *)&uuid);
         const uint16_t dict_len = (uint16_t)(payload_len - offsetof(AppMessagePush, dictionary));
         uint8_t dict[ANNOUNCE_DICT_MAX];
         const bool truncated = dict_len > sizeof(dict);
         const uint16_t copy_len = truncated ? sizeof(dict) : dict_len;
-        comm_session_send_queue_copy(s_session, sizeof(hdr) + offsetof(AppMessagePush, dictionary),
+        pbl_pp_session_send_queue_copy(s_session, sizeof(hdr) + offsetof(AppMessagePush, dictionary),
                                      copy_len, dict);
         prv_handle_watchface_push(msg.transaction_id, &uuid, dict, copy_len, truncated);
       }
       // CMD_ACK/CMD_NACK (responses to our pushes): swallow silently.
     }
-    comm_session_send_queue_consume(s_session, frame_len);
+    pbl_pp_session_send_queue_consume(s_session, frame_len);
     remaining -= frame_len;
   }
 }
 
-static void prv_reset(Transport *transport) {
+static void prv_reset(struct pbl_pp_session *session) {
 }
 
 // Forward: defined below with the session lifecycle. prv_close re-opens the loopback after a phone
@@ -224,10 +220,10 @@ static void prv_set_mode_cb(void *ctx);
 // After the eviction the loopback is gone, so in DUAL mode the watchface would stop receiving data.
 // Re-open it once the phone's session is up: deferred to KernelMain so we don't race PPoGATT's own
 // comm_session_open (which is mid-flight and holds bt_lock when this runs).
-static void prv_close(Transport *transport) {
+static void prv_close(struct pbl_pp_session *session) {
   bt_lock();
   if (s_session) {
-    comm_session_close(s_session, CommSessionCloseReason_UnderlyingDisconnection);
+    pbl_pp_session_close(s_session);
     s_session = NULL;
   }
   bt_unlock();
@@ -236,18 +232,13 @@ static void prv_close(Transport *transport) {
   }
 }
 
-static void prv_set_connection_responsiveness(Transport *transport, enum pbl_bt_consumer consumer,
+static void prv_set_responsiveness(struct pbl_pp_session *session, enum pbl_bt_consumer consumer,
                                               enum pbl_bt_response_time_state state,
                                               uint16_t max_period_secs,
                                               pbl_bt_responsiveness_granted_cb_t granted_handler) {
   if (granted_handler) {
     launcher_task_add_callback((void (*)(void *))granted_handler, NULL);
   }
-}
-
-static CommSessionTransportType prv_get_type(struct Transport *transport) {
-  // Nothing queries this for behavior we rely on; QEMU is the closest "not a real radio" type.
-  return CommSessionTransportType_QEMU;
 }
 
 // Which app this loopback speaks for. prv_get_app_session matches sessions against the foreground
@@ -275,39 +266,45 @@ static const Uuid *prv_claimed_uuid(void) {
   return &md->uuid;
 }
 
-static const Uuid *prv_get_uuid(struct Transport *transport) {
-  return prv_claimed_uuid();
-}
+// Never any app's UUID: the session is picked by minimed_sake_sender_get_session(), not by the
+// fallback rules of pbl_pp_session_get_app().
+static const Uuid s_loopback_uuid = {0x4d, 0x69, 0x6e, 0x69, 0x4d, 0x65, 0x64, 0x4c,
+                                     0x6f, 0x6f, 0x70, 0x62, 0x61, 0x63, 0x6b, 0x01};
 
-static const TransportImplementation s_loopback_implementation = {
+static const struct pbl_pp_transport s_loopback_transport = {
+  .name = "MiniMed",
+  .priority = 0U,
+  .shared = true,
   .send_next = prv_send_next,
   .close = prv_close,
   .reset = prv_reset,
-  .set_connection_responsiveness = prv_set_connection_responsiveness,
-  .get_uuid = prv_get_uuid,
-  .get_type = prv_get_type,
+  .set_responsiveness = prv_set_responsiveness,
 };
 
-// -- Inbound injection (us -> watchface) --------------------------------------------------------
+struct pbl_pp_session *minimed_sake_sender_get_session(void) {
+  // Only while the foreground watchface is one we claim (see prv_claimed_uuid).
+  if (!s_session || uuid_equal(prv_claimed_uuid(), &s_no_claim_uuid)) {
+    return NULL;
+  }
+  return s_session;
+}
 
-// Defined in session.c
-extern void comm_session_set_capabilities(CommSession *session,
-                                          CommSessionCapability capability_flags);
+// -- Inbound injection (us -> watchface) --------------------------------------------------------
 
 // KernelMain only. The caller has already built the payload at FRAME_PAYLOAD; stamp the header in
 // front of it and inject through the same inbound router the phone uses, so the watchface receives
 // a completely normal AppMessage.
 static void prv_inject(uint16_t payload_len) {
-  if (payload_len > sizeof(s_frame) - sizeof(PebbleProtocolHeader)) {
+  if (payload_len > sizeof(s_frame) - sizeof(struct pbl_pp_header)) {
     return;
   }
-  PebbleProtocolHeader *hdr = (PebbleProtocolHeader *)s_frame;
+  struct pbl_pp_header *hdr = (struct pbl_pp_header *)s_frame;
   hdr->length = pbl_cpu_to_be16(payload_len);
   hdr->endpoint_id = pbl_cpu_to_be16(APP_MESSAGE_ENDPOINT_ID);
 
   bt_lock();
   if (s_session) {
-    comm_session_receive_router_write(s_session, s_frame, sizeof(*hdr) + payload_len);
+    pbl_pp_session_receive(s_session, s_frame, sizeof(*hdr) + payload_len);
   }
   bt_unlock();
 }
@@ -340,7 +337,7 @@ static DictionaryResult prv_write_list(DictionaryIterator *iter, uint32_t key, c
 static void prv_push_bg_cb(void *unused) {
   // Coalesce bursts (see PUSH_COALESCE_MS). The injected frame would otherwise pile up in the
   // watchface's app-inbox when the watchface is busy or not foreground.
-  const uint32_t now = (uint32_t)rtc_get_ticks();
+  const uint32_t now = (uint32_t)pbl_uptime_ticks();
   if (s_last_push_ticks != 0 && (now - s_last_push_ticks) < PUSH_COALESCE_MS) {
     PBL_LOG_INFO("wf push: dropped, within coalesce window");
     return;
@@ -580,14 +577,14 @@ static void prv_set_mode_cb(void *ctx) {
     // TransportDestinationApp (not Hybrid): a Hybrid loopback is a "system" session and would
     // evict the real phone session on open (comm_session_open: last system session wins). In DUAL
     // mode both sessions must coexist, so use an App destination, which skips the eviction.
-    s_session = comm_session_open((Transport *)&s_transport, &s_loopback_implementation,
-                                  TransportDestinationApp);
+    s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_APP,
+                                    &s_loopback_uuid);
     if (s_session) {
-      comm_session_set_capabilities(s_session, CommSessionAppMessage8kSupport);
+      pbl_pp_session_set_capabilities(s_session, PBL_PP_CAP_APP_MESSAGE_8K);
     }
     minimed_sake_log_evt(s_session ? "wf sender up" : "wf sender FAIL");
   } else if (!open && s_session) {
-    comm_session_close(s_session, CommSessionCloseReason_UnderlyingDisconnection);
+    pbl_pp_session_close(s_session);
     s_session = NULL;
   }
   bt_unlock();

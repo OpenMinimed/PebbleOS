@@ -6,6 +6,6 @@ build dir="build-asterix":
 		-e HOME=/tmp/home \
 		-v "$PWD":/pebbleos \
 		-w /pebbleos \
-		pebbleos-minimed:v10 \
+		pebbleos-minimed:v13 \
 		bash -lc "mkdir -p \$HOME && git config --global --add safe.directory /pebbleos && \
 			pbl build -b {{dir}}"

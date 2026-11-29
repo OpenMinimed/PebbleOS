@@ -7,8 +7,8 @@
 
 #include "comm/ble/gap_le_advert.h"
 #include "kernel/event_loop.h"
-#include "kernel/pbl_malloc.h"
-#include "pbl/drivers/rtc.h"
+#include <pbl/kernel/malloc.h>
+#include <pbl/kernel/time.h>
 #include "pbl/logging/logging.h"
 #include "pbl/services/bluetooth/bluetooth_ctl.h"
 
@@ -42,7 +42,7 @@ static void prv_append_cb(void *data) {
     s_line_count--;
   }
   // Prefix the wall-clock time so a line's recency is readable on the watch without a phone.
-  time_t now = rtc_get_time();
+  time_t now = pbl_realtime();
   struct tm t;
   localtime_r(&now, &t);
   char line[SAKE_LOG_WIDTH];
@@ -51,7 +51,7 @@ static void prv_append_cb(void *data) {
   const size_t off = strlen(s_joined);
   snprintf(s_joined + off, sizeof(s_joined) - off, "%s\n", line);
   s_line_count++;
-  kernel_free(msg);
+  pbl_free(msg);
 }
 
 static const char *prv_stage_text(MinimedSakeStage stage) {
@@ -88,7 +88,7 @@ void minimed_sake_log_evt(const char *msg) {
 
 void minimed_sake_log(const char *msg) {
   size_t n = strlen(msg) + 1;
-  char *copy = (char *)kernel_malloc(n);
+  char *copy = (char *)pbl_malloc(n);
   if (!copy) {
     return;
   }

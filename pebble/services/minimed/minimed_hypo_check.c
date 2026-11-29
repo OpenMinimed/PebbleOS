@@ -4,7 +4,7 @@
 
 #include "minimed_hypo_check.h"
 
-#include "drivers/rtc.h"
+#include <pbl/kernel/time.h>
 #include "minimed_hypo.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -42,7 +42,7 @@ static void prv_mmol_str(char *out, size_t n, float mgdl) {
 
 static void prv_hypo_alert(const MinimedHypoPrediction *h, int32_t treat_pct, bool early,
                            const char *bg_str) {
-  const uint32_t now = (uint32_t)rtc_get_time();
+  const uint32_t now = (uint32_t)pbl_realtime();
   if (treat_pct < HYPO_ALERT_TREAT_PCT) {
     s_hypo_alert_armed = true;
     return;
@@ -84,9 +84,9 @@ void minimed_hypo_check(const MinimedPredictWindow *win, const char *bg_str) {
     return;
   }
   MinimedHypoPrediction h;
-  const RtcTicks hypo_start = rtc_get_ticks();
+  const uint64_t hypo_start = pbl_uptime_ticks();
   minimed_hypo_eval(win, 0.3f, &h);
-  const uint32_t hypo_ms = (uint32_t)(((rtc_get_ticks() - hypo_start) * 1000) / RTC_TICKS_HZ);
+  const uint32_t hypo_ms = (uint32_t)(((pbl_uptime_ticks() - hypo_start) * 1000) / PBL_TICK_HZ);
   PBL_LOG_INFO(
       "minimed: hypo%s treat=%d pct, nadir %ld/%ld mg/dL (untreated/treated), mins<70 "
       "%ld/%ld, %lums",

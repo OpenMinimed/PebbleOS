@@ -56,7 +56,7 @@ if [ "$allow_dirty" != 1 ] && [ -n "$(git status --porcelain --untracked-files=n
   exit 1
 fi
 
-IMAGE=pebbleos-minimed:v10
+IMAGE=pebbleos-minimed:v13
 if [ "$profile" = obelix ]; then
   BOARD=obelix@pvt                              # PT2 / Pebble Time 2 (SiFli), production revision
   CORE_CFG="-DCONFIG_RELEASE=y -DCONFIG_MINIMED_SAKE=y"

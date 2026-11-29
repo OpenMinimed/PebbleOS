@@ -57,6 +57,11 @@ endchoice
 config NIMBLE_BLE_SVC_DIS_DEFAULT_READ_PERM
     default 0
 
+# The pump only does legacy Just Works pairing, which leaves repeat pairing off. Without it a stale
+# phone or pump bond loops in connect/terminate(0x13); with it a repeat pairing drops the bond.
+config BT_REPEAT_PAIRING_ALWAYS
+    default y if MINIMED_SAKE
+
 # MiniMed DUAL mode holds the phone and the pump at the same time, so the host and the controller
 # both need two connection slots.
 config NIMBLE_BLE_MAX_CONNECTIONS

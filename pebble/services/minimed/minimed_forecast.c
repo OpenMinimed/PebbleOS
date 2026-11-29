@@ -8,7 +8,8 @@
 
 #include "minimed_forecast.h"
 
-#include "drivers/rtc.h"
+#include <pbl/kernel/time.h>
+#include <pbl/services/time.h>
 #include "minimed_hypo_check.h"
 #include "minimed_predict.h"
 #include "minimed_sake_sender.h"
@@ -45,11 +46,11 @@ static bool prv_enabled(void) {
 // prediction.
 static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
   MinimedPrediction p;
-  const uint32_t now = (uint32_t)rtc_get_time();
-  const RtcTicks predict_start = rtc_get_ticks();
+  const uint32_t now = (uint32_t)pbl_realtime();
+  const uint64_t predict_start = pbl_uptime_ticks();
   const bool have_pred =
       prv_enabled() && s_pred_ready && minimed_predict_run(&s_pred, now, prv_gmt_offset(now), &p);
-  const uint32_t predict_ms = (uint32_t)(((rtc_get_ticks() - predict_start) * 1000) / RTC_TICKS_HZ);
+  const uint32_t predict_ms = (uint32_t)(((pbl_uptime_ticks() - predict_start) * 1000) / PBL_TICK_HZ);
   if (have_pred) {
     const int32_t pred = (int32_t)(p.mgdl + 0.5f);
     PBL_LOG_INFO("minimed: predict %ld mg/dL in 30 min (now %ld, %+ld), %lums", (long)pred,
@@ -81,6 +82,8 @@ static void prv_score(uint32_t ts, int32_t mgdl) {
   const bool scored = minimed_predict_score_actual(&s_pred_score, ts, mgdl, &err);
   const uint32_t r = minimed_predict_score_rmse_x10(&s_pred_score, false);
   const uint32_t b = minimed_predict_score_rmse_x10(&s_pred_score, true);
+  // Same numbers for the app's pinned score line: its own ring line scrolls away on a reconnect.
+  minimed_sake_set_pred_score(r, b, s_pred_score.count);
   if (scored) {
     PBL_LOG_INFO(
         "minimed: predict score n=%lu err=%+ld rmse=%lu.%lu carry-forward=%lu.%lu mg/dL "

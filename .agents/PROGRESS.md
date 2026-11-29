@@ -168,7 +168,7 @@ later bullet or `VERSIONS.md` entry supersedes one, the newer statement wins.
 **→ See `TESTING.md`** for the full loop and `../AGENTS.md` for the build, flash, emulator and log
 commands. Quick facts kept here:
 
-- No local toolchain; build in Docker image **`pebbleos-minimed:v10`** (the official CI image plus
+- No local toolchain; build in Docker image **`pebbleos-minimed:v13`** (the official CI image plus
   the Python requirements and SDL2; see `tools/minimed/Dockerfile`). `minimed-build.sh` wraps the
   whole invocation and takes the target: `-t asterix`, `-t obelix` or `-t getafix`.
 - Everything is behind Kconfig `CONFIG_MINIMED_SAKE`; boots NORMAL (ordinary Pebble).
@@ -234,10 +234,10 @@ Details worth knowing:
 The firmware has a real clar unit-test suite that builds for the host and runs in about
 a minute once built. `tests/fw/services/bluetooth/test_bluetooth_persistent_storage.c` in
 particular covers the bonding DB, so bond-storage work can be genuine TDD with no hardware. Run it
-in the `pebbleos-minimed:v10` image like everything else:
+in the `pebbleos-minimed:v13` image like everything else:
 
     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":/pebbleos -w /pebbleos \
-      pebbleos-minimed:v10 bash -lc "
+      pebbleos-minimed:v13 bash -lc "
         git config --global --add safe.directory /pebbleos
         pbl test -R bluetooth_persistent_storage"
 
@@ -248,9 +248,9 @@ in the `pebbleos-minimed:v10` image like everything else:
 
 ### How to build (Docker)
 
-`./minimed-build.sh` does it all (see TESTING.md). `ghcr.io/coredevices/pebbleos-docker:v10` is the
+`./minimed-build.sh` does it all (see TESTING.md). `ghcr.io/coredevices/pebbleos-docker:v13` is the
 official CI image; `tools/minimed/Dockerfile` adds the Python requirements and SDL2 on top as
-`pebbleos-minimed:v10`. Submodules must be checked out (`resources/iconography` is required or the
+`pebbleos-minimed:v13`. Submodules must be checked out (`resources/iconography` is required or the
 resource build dies).
 
 

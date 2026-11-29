@@ -3,7 +3,7 @@
 
 // minimed_transport.h on NimBLE: GATT client plumbing for the pump link and nothing else. Every
 // callback here runs on the NimBLE host task and only copies the result into a MinimedEvent for
-// the MiniMed task; the session logic lives in src/fw/services/minimed/minimed_session.c.
+// the MiniMed task; the session logic lives in src/pebble/services/minimed/minimed_session.c.
 
 #include "minimed_transport_nimble.h"
 
