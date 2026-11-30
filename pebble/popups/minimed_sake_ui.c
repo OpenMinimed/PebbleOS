@@ -6,8 +6,7 @@
 #ifdef CONFIG_MINIMED_SAKE
 
 #include "comm/ble/gap_le_advert.h"
-#include "kernel/event_loop.h"
-#include <pbl/kernel/malloc.h>
+#include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include "pbl/logging/logging.h"
 #include "pbl/services/bluetooth/bluetooth_ctl.h"
@@ -20,9 +19,9 @@
 #define SAKE_LOG_WIDTH  40
 #define SAKE_LOG_TS_LEN 9 // "HH:MM:SS "
 
-// The screen's text: up to SAKE_LOG_LINES lines, each ending in '\n', oldest first. Mutated only on
-// KernelMain (via prv_append_cb); the app task only reads it, where a torn read is at worst a few
-// garbage chars in a debug line -- acceptable, so no lock.
+// The screen's text: up to SAKE_LOG_LINES lines, each ending in '\n', oldest first. Writers hold
+// s_log_lock; the app task only reads it, where a torn read is at worst a few garbage chars in a
+// debug line -- acceptable, so no lock.
 static char s_joined[SAKE_LOG_LINES * SAKE_LOG_WIDTH + 1];
 static int s_line_count;
 
@@ -34,24 +33,27 @@ static uint32_t s_pred_rmse_x10;
 static uint32_t s_pred_cf_x10;
 static uint32_t s_pred_count;
 
-static void prv_append_cb(void *data) {
-  char *msg = (char *)data;
-  if (s_line_count == SAKE_LOG_LINES) {
-    char *second = strchr(s_joined, '\n') + 1;
-    memmove(s_joined, second, strlen(second) + 1);
-    s_line_count--;
-  }
+static PBL_MUTEX_DEFINE(s_log_lock); // leaf lock: writers come from several tasks
+
+static void prv_append(const char *msg) {
   // Prefix the wall-clock time so a line's recency is readable on the watch without a phone.
   time_t now = pbl_realtime();
   struct tm t;
   localtime_r(&now, &t);
   char line[SAKE_LOG_WIDTH];
   snprintf(line, sizeof(line), "%02d:%02d:%02d %s", t.tm_hour, t.tm_min, t.tm_sec, msg);
+
+  pbl_mutex_lock(&s_log_lock, PBL_FOREVER);
+  if (s_line_count == SAKE_LOG_LINES) {
+    char *second = strchr(s_joined, '\n') + 1;
+    memmove(s_joined, second, strlen(second) + 1);
+    s_line_count--;
+  }
   // A line is at most SAKE_LOG_WIDTH - 1 chars plus the newline, so SAKE_LOG_LINES always fit.
   const size_t off = strlen(s_joined);
   snprintf(s_joined + off, sizeof(s_joined) - off, "%s\n", line);
   s_line_count++;
-  pbl_free(msg);
+  pbl_mutex_unlock(&s_log_lock);
 }
 
 static const char *prv_stage_text(MinimedSakeStage stage) {
@@ -87,13 +89,7 @@ void minimed_sake_log_evt(const char *msg) {
 }
 
 void minimed_sake_log(const char *msg) {
-  size_t n = strlen(msg) + 1;
-  char *copy = (char *)pbl_malloc(n);
-  if (!copy) {
-    return;
-  }
-  memcpy(copy, msg, n);
-  launcher_task_add_callback(prv_append_cb, copy);
+  prv_append(msg);
 }
 
 // Deliberately silent. These stages used to buzz the motor (short on connect/subscribe, double on
