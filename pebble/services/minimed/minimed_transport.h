@@ -36,6 +36,7 @@ typedef enum {
   MinimedChrBattery,         //!< 0x2A19
   MinimedChrSessionRunTime,  //!< 0x2AAB
   MinimedChrIddFeatures,     //!< Medtronic 0x0104
+  MinimedChrGstBattery,      //!< Medtronic 0x0400, the transmitter's battery, plaintext
   MinimedChrCurrentTime,     //!< Current Time 0x2A2B, the pump clock
   MinimedChrDisManufacturer, //!< Device Information 0x2A29
   MinimedChrDisModel,        //!< 0x2A24

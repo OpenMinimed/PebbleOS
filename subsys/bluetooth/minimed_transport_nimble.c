@@ -36,6 +36,7 @@ static const ble_uuid128_t s_idd_command_cp_uuid = MEDTRONIC_UUID128(0x06, 0x01)
 static const ble_uuid128_t s_idd_command_data_uuid = MEDTRONIC_UUID128(0x07, 0x01);
 static const ble_uuid128_t s_sensor_exp_uuid = MEDTRONIC_UUID128(0x02, 0x02);
 static const ble_uuid128_t s_idd_features_uuid = MEDTRONIC_UUID128(0x04, 0x01);
+static const ble_uuid128_t s_gst_battery_uuid = MEDTRONIC_UUID128(0x00, 0x04);
 
 // The read-by-UUID characteristics: no discovery, a read over the whole handle range. None of
 // these 16-bit SIG UUIDs can collide with the vendor 128-bit ones.
@@ -222,6 +223,9 @@ void minimed_transport_discover(void) {
 static const ble_uuid_t *prv_by_uuid(MinimedChr chr, ble_uuid16_t *storage) {
   if (chr == MinimedChrIddFeatures) {
     return &s_idd_features_uuid.u;
+  }
+  if (chr == MinimedChrGstBattery) {
+    return &s_gst_battery_uuid.u;
   }
   *storage = (ble_uuid16_t)BLE_UUID16_INIT(s_by_uuid16[chr]);
   return &storage->u;
