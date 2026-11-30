@@ -22,6 +22,7 @@
 #include "minimed_iob.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
+#include "minimed_stats.h"
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
 #include "minimed_set_reminder.h"
@@ -36,6 +37,7 @@
 
 #include <pbl/logging/logging.h>
 #include <pbl/util/time.h>
+#include <pbl/kernel/mutex.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -71,6 +73,7 @@ enum {
   TagIddStatusRead,
   TagDevinfoRead,
   TagBatteryRead,
+  TagGstBatteryRead,
   TagSensorInfoRead,
   TagSensorExpSub,
   TagSessionStartRead,
@@ -279,6 +282,9 @@ static bool s_annunc_seen;     // the in-flight exchange delivered >= 1 record
 // behind it.
 #define BACKFILL_WINDOW_MIN 240 // the predictor reads 4 hours; the graph keeps what it shows
 #define BACKFILL_SEQ_SPAN   300
+// The first backfill after boot reads a day: it fills the 24-hour statistics, and the later ones
+// only the hole since the last. A day is ~300 SG samples, ~300 microboluses and the rest.
+#define BACKFILL_FULL_SPAN  1200
 static bool s_backfill_done;   // this connection's backfill has been issued
 static bool s_backfill_wanted; // the next PEND_ANNUNC exchange is to be the backfill read
 static bool s_backfill_run;    // the in-flight PEND_ANNUNC exchange is the backfill read
@@ -345,6 +351,20 @@ static uint32_t s_reading_ts;  // wall-clock time we first saw the current readi
 // not read this connection. Time Offset (minutes) counts from it.
 static uint32_t s_session_start_pump;
 static uint32_t s_session_start_utc;
+
+// The rolling 24-hour figures for the app's stats view, and the readings it shows beside them.
+// Written on the MiniMed task, read by the app, so the lock; leaf, held for a few stores.
+static MinimedStats s_stats;
+static PBL_MUTEX_DEFINE(s_stats_lock);
+static uint32_t s_stats_hwm_seq; // the newest insulin record counted
+static bool s_stats_ready;       // the first backfill has loaded the insulin history
+static bool s_stats_full_done;   // a full-day read has finished this boot
+static bool s_stats_full_read;   // the read in progress is the full-day one
+static uint32_t s_stats_oldest;  // oldest event time of the read in progress, watch clock
+static int32_t s_stats_reservoir_mu = INT32_MIN; // last read, milli-units
+static bool s_stats_reservoir_logged;
+static uint8_t s_pump_batt_pct = 0xFF;
+static uint8_t s_gst_batt_pct = 0xFF;
 
 // A live reading older than this on its own session clock reached us late (a calibration or
 // warm-up gap, a reconnect). Younger ones keep the receipt time, so a small clock difference
@@ -454,6 +474,46 @@ static uint32_t prv_reading_time(uint16_t offset) {
   return sample;
 }
 
+// Pump seconds minus watch seconds as far as it is known before a history read, else false.
+static bool prv_stats_offset(int32_t *off) {
+  if (s_pump_clock_known) {
+    *off = s_pump_clock_offset;
+    return true;
+  }
+  if (s_have_offset && s_session_start_pump != 0) {
+    *off = (int32_t)(s_session_start_pump - PUMP_EPOCH_UNIX + (uint32_t)s_last_offset * 60u) -
+           (int32_t)s_reading_ts;
+    return true;
+  }
+  return false;
+}
+
+static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  minimed_stats_add_glucose(&s_stats, ts, mgdl);
+  pbl_mutex_unlock(&s_stats_lock);
+}
+
+// An insulin event, once per record: the backfill and the live path can both see one.
+static void prv_stats_insulin(const MinimedHistEvent *ev, uint32_t ts) {
+  if (ev->kind != MinimedHistEventInsulin && ev->kind != MinimedHistEventMicro &&
+      ev->kind != MinimedHistEventBasal) {
+    return;
+  }
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  if (ev->seq > s_stats_hwm_seq) {
+    s_stats_hwm_seq = ev->seq;
+    if (ev->kind == MinimedHistEventInsulin) {
+      minimed_stats_add_bolus(&s_stats, ts, ev->value);
+    } else if (ev->kind == MinimedHistEventMicro) {
+      minimed_stats_add_micro(&s_stats, ts, ev->value);
+    } else {
+      minimed_stats_set_basal_rate(&s_stats, ts, ev->value);
+    }
+  }
+  pbl_mutex_unlock(&s_stats_lock);
+}
+
 static void prv_parse_and_show(void) {
   // Mandatory prefix: size(1) | flags(1) | glucose SFLOAT(2) | time offset(2).
   if (s_rec_len < 6 || s_rec[0] != s_rec_len) {
@@ -514,6 +574,7 @@ static void prv_parse_and_show(void) {
       s_reading_ts = prv_reading_time(offset);
       s_reading_mgdl = below ? SG_FLOOR_MGDL : SG_CEILING_MGDL;
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
+      prv_stats_glucose(s_reading_ts, s_reading_mgdl);
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
       prv_forward_trend(flags);
       prv_backfill_maybe_request();
@@ -539,6 +600,7 @@ static void prv_parse_and_show(void) {
     s_reading_ts = prv_reading_time(offset);
     s_reading_mgdl = mgdl;
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
+    prv_stats_glucose(s_reading_ts, mgdl);
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
@@ -629,6 +691,18 @@ static void prv_backfill_record(uint8_t rec_len) {
   }
   if (ev.kind == MinimedHistEventRef)
     return;
+  int32_t stats_off;
+  if (prv_stats_offset(&stats_off)) {
+    const uint32_t ts = (uint32_t)((int32_t)ev.secs - stats_off);
+    if (s_stats_oldest == 0 || ts < s_stats_oldest) {
+      s_stats_oldest = ts;
+    }
+    if (ev.kind == MinimedHistEventSg) {
+      prv_stats_glucose(ts, ev.mgdl);
+    } else {
+      prv_stats_insulin(&ev, ts);
+    }
+  }
   if (ev.kind == MinimedHistEventSg) {
     if (ev.mgdl < 0)
       return;
@@ -664,6 +738,9 @@ static void prv_backfill_record(uint8_t rec_len) {
 // A live insulin, meal or basal record: stamped on arrival, like the meal shown on the watchface.
 static void prv_live_event(const MinimedHistEvent *ev) {
   const uint32_t now = (uint32_t)pbl_realtime();
+  if (s_stats_ready) {
+    prv_stats_insulin(ev, now);
+  }
   minimed_forecast_event(now, ev->kind, ev->value);
   if (ev->kind == MinimedHistEventMicro) {
     minimed_basal_iob_add_micro(&s_basal_iob, now, ev->value);
@@ -694,6 +771,7 @@ static void prv_live_record(uint8_t rec_len) {
     ev.value = (float)meal.grams;
     prv_live_event(&ev);
   } else if (minimed_history_parse_insulin(s_hist, rec_len, &ins)) {
+    ev.seq = ins.seq;
     if (ins.kind == MinimedHistInsulinBasalRate) {
       ev.kind = MinimedHistEventBasal;
       ev.value = ins.by_algorithm ? 0.0f : ins.amount;
@@ -731,6 +809,18 @@ static void prv_hist_sg_record(uint8_t rec_len) {
 static void prv_backfill_finish(void) {
   s_backfill_run = false;
   s_backfill_clock.have_ref = false;
+  int32_t stats_off;
+  if (prv_stats_offset(&stats_off) && s_stats_oldest != 0) {
+    // The insulin figures are complete from the oldest record this read covered.
+    pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+    minimed_stats_set_insulin_since(&s_stats, s_stats_oldest);
+    pbl_mutex_unlock(&s_stats_lock);
+    s_stats_ready = true;
+    s_stats_full_done = s_stats_full_done || s_stats_full_read;
+    PBL_LOG_INFO("minimed: stats loaded from %lu, full=%d, hwm seq=%lu",
+                 (unsigned long)s_stats_oldest, (int)s_stats_full_read,
+                 (unsigned long)s_stats_hwm_seq);
+  }
   uint32_t newest = 0;
   for (uint8_t i = 0; i < s_backfill_n; i++) {
     if (s_backfill_secs[i] > newest)
@@ -843,6 +933,9 @@ static void prv_backfill_finish(void) {
       case MinimedHistEventCarbs:
         // Every meal in the window, not just the newest -- the sender keeps all of them for the
         // watchface's meal list (KEY_MEAL_LIST) and the newest as the legacy single-meal fields.
+        PBL_LOG_INFO("minimed: backfill meal %u g, %ld min ago",
+                     (unsigned)(s_backfill_evalue[i] + 0.5f),
+                     (long)(((int32_t)pbl_realtime() - (int32_t)ets) / 60));
         minimed_sake_sender_send_meal((uint16_t)(s_backfill_evalue[i] + 0.5f), ets);
         break;
       case MinimedHistEventBgReading:
@@ -1445,6 +1538,13 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
       PBL_LOG_DBG("minimed: status t=%02x o=%02x fl=%02x conn=%02x msg=%02x res=%ld mu",
                    s_idd_st.therapy, s_idd_st.operational, s_idd_st.flags, s_idd_st.sensor_conn,
                    s_idd_st.sensor_msg, (long)s_idd_st.reservoir_mu);
+      // Kept apart from s_idd_st, which is invalid again while each re-read is in flight.
+      s_stats_reservoir_mu = s_idd_st.reservoir_mu;
+      if (!s_stats_reservoir_logged) {
+        s_stats_reservoir_logged = true;
+        PBL_LOG_INFO("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
+                     s_idd_st.flags);
+      }
     }
   } else {
     prv_log_gatt_err("st read", e->status, false);
@@ -1508,6 +1608,8 @@ static void prv_dispatch_timer(void) {
     s_backfill_n = 0;
     s_backfill_ne = 0;
     s_backfill_clock.have_ref = false;
+    s_stats_oldest = 0;
+    s_stats_full_read = s_backfill_run && !s_stats_full_done;
     // Backfill reads history the pump already showed: suppress notifications like the baseline.
     s_annunc_baseline = !s_annunc_have || s_backfill_run;
     s_annunc_seen = false;
@@ -1523,7 +1625,8 @@ static void prv_dispatch_timer(void) {
       uint32_t lo = s_annunc_seq + 1;
       uint32_t hi = 0xFFFFFFFF;
       if (s_backfill_run) {
-        lo = (s_annunc_seq > BACKFILL_SEQ_SPAN) ? s_annunc_seq - BACKFILL_SEQ_SPAN : 1;
+        const uint32_t span = s_stats_full_done ? BACKFILL_SEQ_SPAN : BACKFILL_FULL_SPAN;
+        lo = (s_annunc_seq > span) ? s_annunc_seq - span : 1;
         hi = s_annunc_seq;
       }
       for (int i = 0; i < 4; i++) {
@@ -1710,11 +1813,28 @@ static void prv_devinfo_timer(void) {
   prv_devinfo_read_next();
 }
 
+static void prv_gst_battery_read_done(const MinimedEvent *e) {
+  if (e->status.ok && e->len >= 1 && e->data[0] <= 100) {
+    s_gst_batt_pct = e->data[0];
+    PBL_LOG_INFO("minimed: sensor transmitter battery %u pct", (unsigned)e->data[0]);
+  } else {
+    s_gst_batt_pct = 0xFF;
+    PBL_LOG_INFO("minimed: transmitter battery read failed err=0x%04x len=%u", e->status.code,
+                 (unsigned)e->len);
+  }
+}
+
 static void prv_battery_read_done(const MinimedEvent *e) {
   if (e->status.ok && e->len >= 1) {
+    s_pump_batt_pct = e->data[0] <= 100 ? e->data[0] : 0xFF;
     PBL_LOG_INFO("minimed: pump battery %u pct", (unsigned)e->data[0]);
   } else if (e->status.code != 0) {
     prv_log_gatt_err("battery read", e->status, false);
+  }
+  // One read at a time on the link: the transmitter's battery follows the pump's.
+  MinimedGattStatus status;
+  if (!minimed_transport_read(MinimedChrGstBattery, TagGstBatteryRead, &status)) {
+    PBL_LOG_INFO("minimed: transmitter battery read rc=0x%04x", status.code);
   }
 }
 
@@ -2305,6 +2425,7 @@ static void prv_discovered(void) {
 
 static void prv_link_up(void) {
   s_sensor_session_current = false;
+  s_stats_reservoir_logged = false;
   minimed_task_timer_stop(TimerPoll);
   minimed_task_timer_stop(TimerDispatch);
   minimed_task_timer_stop(TimerOpTimeout);
@@ -2359,6 +2480,7 @@ static void prv_link_up(void) {
 static void prv_link_down(void) {
   s_link_up = false;
   s_sensor_session_current = false;
+  s_stats_reservoir_logged = false;
   for (unsigned t = 0; t < TimerCount; t++) {
     if (t != TimerReminder) {
       minimed_task_timer_stop(t);
@@ -2425,6 +2547,9 @@ static void prv_gatt_done(const MinimedEvent *e) {
       break;
     case TagBatteryRead:
       prv_battery_read_done(e);
+      break;
+    case TagGstBatteryRead:
+      prv_gst_battery_read_done(e);
       break;
     case TagSensorInfoRead:
     case TagSensorExpSub:
@@ -2493,5 +2618,37 @@ void minimed_session_handle_event(const MinimedEvent *e) {
       break;
     default:
       break;
+  }
+}
+
+void minimed_session_get_stats(MinimedStatsView *out) {
+  const uint32_t now = (uint32_t)pbl_realtime();
+  memset(out, 0, sizeof(*out));
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  minimed_stats_summary(&s_stats, now, &out->day);
+  pbl_mutex_unlock(&s_stats_lock);
+  out->pump_batt_pct = s_pump_batt_pct;
+  out->gst_batt_pct = s_gst_batt_pct;
+  out->sensor_left_min = MINIMED_STATS_UNKNOWN_MIN;
+  out->set_age_min = MINIMED_STATS_UNKNOWN_MIN;
+  out->reservoir_mu = MINIMED_STATS_UNKNOWN_MIN;
+  out->tank_days_x10 = MINIMED_STATS_UNKNOWN_MIN;
+
+  const uint32_t expiry = minimed_sensor_reminder_expiration(&s_sensor_reminder);
+  if (expiry != 0) {
+    out->sensor_left_min = expiry > now ? (int32_t)((expiry - now) / 60) : 0;
+  }
+  if (s_set_reminder.set_started_at != 0 && now >= s_set_reminder.set_started_at) {
+    out->set_age_min = (int32_t)((now - s_set_reminder.set_started_at) / 60);
+  }
+  if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
+    out->reservoir_mu = s_stats_reservoir_mu;
+    // Reservoir units over units per day. The day's total is scaled up while less than a day of
+    // insulin history is loaded, but not from less than a quarter of one.
+    const uint32_t total_cu = out->day.basal_cu + out->day.bolus_cu;
+    if (total_cu > 0 && out->day.ins_cov >= 25) {
+      const uint32_t per_day_cu = total_cu * 100u / out->day.ins_cov;
+      out->tank_days_x10 = (int32_t)((uint32_t)s_stats_reservoir_mu / per_day_cu);
+    }
   }
 }

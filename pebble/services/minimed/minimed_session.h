@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "minimed_stats.h"
 #include "minimed_task.h"
 
 //! The pump session (minimed_session.c). minimed_task.c is the sole caller.
@@ -15,3 +16,20 @@ void minimed_session_task_started(void);
 
 //! Handle one event from the transport or a timer. MiniMed task only.
 void minimed_session_handle_event(const MinimedEvent *event);
+
+#define MINIMED_STATS_UNKNOWN_PCT 0xFF
+#define MINIMED_STATS_UNKNOWN_MIN INT32_MIN
+
+//! What the app's stats view shows, gathered in one call.
+typedef struct {
+  MinimedStatsSummary day; //!< the last 24 hours
+  uint8_t pump_batt_pct;   //!< or MINIMED_STATS_UNKNOWN_PCT
+  uint8_t gst_batt_pct;    //!< the sensor transmitter's, or unknown
+  int32_t sensor_left_min; //!< or MINIMED_STATS_UNKNOWN_MIN
+  int32_t set_age_min;     //!< since the infusion set was started, or unknown
+  int32_t reservoir_mu;    //!< milli-units, or MINIMED_STATS_UNKNOWN_MIN
+  int32_t tank_days_x10;   //!< reservoir over the day's insulin, or MINIMED_STATS_UNKNOWN_MIN
+} MinimedStatsView;
+
+//! Fill `out` from the session's current state. Safe from the app task.
+void minimed_session_get_stats(MinimedStatsView *out);
