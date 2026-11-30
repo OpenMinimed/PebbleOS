@@ -45,6 +45,7 @@ static void prv_clear_ins(void *ctx, uint32_t i) {
   MinimedStats *st = ctx;
   st->basal[i] = 0;
   st->bolus[i] = 0;
+  st->carbs[i] = 0;
 }
 
 void minimed_stats_add_glucose(MinimedStats *st, uint32_t ts, int32_t mgdl) {
@@ -71,6 +72,29 @@ static void prv_add_cu(MinimedStats *st, uint32_t ts, float units, bool basal) {
   uint16_t *cell = &(basal ? st->basal : st->bolus)[slot % MINIMED_STATS_INS_SLOTS];
   const uint32_t sum = *cell + (uint32_t)(units * 100.0f + 0.5f);
   *cell = (uint16_t)(sum > 0xFFFF ? 0xFFFF : sum);
+}
+
+static void prv_clear_carb_h(void *ctx, uint32_t i) {
+  ((MinimedStats *)ctx)->carb_h[i] = 0;
+}
+
+void minimed_stats_add_carbs(MinimedStats *st, uint32_t ts, uint16_t grams) {
+  if (grams == 0) {
+    return;
+  }
+  uint32_t slot = ts / MINIMED_STATS_INS_SECS;
+  if (prv_advance(&st->ins_head, &st->ins_have, slot, MINIMED_STATS_INS_SLOTS, prv_clear_ins, st)) {
+    uint16_t *cell = &st->carbs[slot % MINIMED_STATS_INS_SLOTS];
+    const uint32_t sum = *cell + grams;
+    *cell = (uint16_t)(sum > 0xFFFF ? 0xFFFF : sum);
+  }
+  slot = ts / MINIMED_STATS_CARB_SECS;
+  if (prv_advance(&st->carb_head, &st->carb_have, slot, MINIMED_STATS_CARB_SLOTS,
+                  prv_clear_carb_h, st)) {
+    uint16_t *cell = &st->carb_h[slot % MINIMED_STATS_CARB_SLOTS];
+    const uint32_t sum = *cell + grams;
+    *cell = (uint16_t)(sum > 0xFFFF ? 0xFFFF : sum);
+  }
 }
 
 // Count the carried manual rate from rate_ts up to `ts`, a slot at a time.
@@ -161,7 +185,7 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
   }
 
   const uint32_t now_ins = now / MINIMED_STATS_INS_SECS;
-  uint32_t basal = 0, bolus = 0;
+  uint32_t basal = 0, bolus = 0, carbs = 0;
   if (st->ins_have) {
     for (uint32_t k = 0; k < MINIMED_STATS_INS_SLOTS && st->ins_head >= k; k++) {
       const uint32_t slot = st->ins_head - k;
@@ -173,14 +197,32 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
       }
       basal += st->basal[slot % MINIMED_STATS_INS_SLOTS];
       bolus += st->bolus[slot % MINIMED_STATS_INS_SLOTS];
+      carbs += st->carbs[slot % MINIMED_STATS_INS_SLOTS];
     }
   }
   out->basal_cu = basal;
   out->bolus_cu = bolus;
+  out->carbs_g = carbs;
   if (st->ins_since != 0 && st->ins_since < now) {
     const uint32_t covered = now - st->ins_since;
     out->ins_cov = (uint16_t)(covered >= MINIMED_STATS_WINDOW_SECS
                                   ? 100
                                   : covered * 100 / MINIMED_STATS_WINDOW_SECS);
+    uint32_t days = covered / MINIMED_STATS_WINDOW_SECS;
+    days = days > MINIMED_STATS_CARB_DAYS ? MINIMED_STATS_CARB_DAYS : days;
+    if (days > 0 && st->carb_have) {
+      const uint32_t now_h = now / MINIMED_STATS_CARB_SECS;
+      uint32_t sum = 0;
+      for (uint32_t k = 0; k < days * 24; k++) {
+        const uint32_t slot = now_h - k;
+        if (slot > st->carb_head || slot + MINIMED_STATS_CARB_SLOTS <= st->carb_head) {
+          continue;
+        }
+        sum += st->carb_h[slot % MINIMED_STATS_CARB_SLOTS];
+      }
+      const uint32_t avg = (sum + days / 2) / days;
+      out->carbs_avg_g = (uint16_t)(avg > 0xFFFF ? 0xFFFF : avg);
+      out->carbs_days = (uint8_t)days;
+    }
   }
 }

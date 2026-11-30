@@ -15,6 +15,10 @@
 #define MINIMED_STATS_GLUC_SLOTS  (MINIMED_STATS_WINDOW_SECS / MINIMED_STATS_GLUC_SECS)
 #define MINIMED_STATS_INS_SECS    900
 #define MINIMED_STATS_INS_SLOTS   (MINIMED_STATS_WINDOW_SECS / MINIMED_STATS_INS_SECS)
+//! Carbohydrates also go into hourly slots for the multi-day average.
+#define MINIMED_STATS_CARB_DAYS   7
+#define MINIMED_STATS_CARB_SECS   3600
+#define MINIMED_STATS_CARB_SLOTS  (MINIMED_STATS_CARB_DAYS * 24)
 
 //! A glucose slot keeps mg/dL - MINIMED_STATS_GLUC_BASE in one byte: 40..294 mg/dL, clamped.
 #define MINIMED_STATS_GLUC_BASE 39
@@ -30,7 +34,11 @@ typedef struct {
   bool ins_have;
   uint16_t basal[MINIMED_STATS_INS_SLOTS]; //!< 0.01 U per slot, microboluses and manual basal
   uint16_t bolus[MINIMED_STATS_INS_SLOTS]; //!< 0.01 U per slot
-  float rate_u_per_h;                      //!< manual-mode basal rate carried forward
+  uint16_t carbs[MINIMED_STATS_INS_SLOTS]; //!< grams per slot
+  uint32_t carb_head;                      //!< slot index of the newest hourly carbohydrate slot
+  bool carb_have;
+  uint16_t carb_h[MINIMED_STATS_CARB_SLOTS]; //!< grams per hour, the last CARB_DAYS days
+  float rate_u_per_h;                     //!< manual-mode basal rate carried forward
   uint32_t rate_ts;                        //!< the time up to which it has been counted
   uint32_t ins_since;                      //!< insulin is complete from here on; 0 = unknown
 } MinimedStats;
@@ -45,7 +53,10 @@ typedef struct {
   uint16_t cv_x10; //!< coefficient of variation, percent x10
   uint32_t basal_cu; //!< insulin of the window, 0.01 U
   uint32_t bolus_cu;
-  uint16_t ins_cov; //!< percent of the window the insulin figures cover
+  uint32_t carbs_g;  //!< carbohydrates entered in the last 24 hours, grams
+  uint16_t carbs_avg_g; //!< average per day over the whole days covered; 0 if carbs_days is 0
+  uint8_t carbs_days;   //!< whole days the average covers, up to MINIMED_STATS_CARB_DAYS
+  uint16_t ins_cov;//!< percent of the window the insulin figures cover
 } MinimedStatsSummary;
 
 void minimed_stats_reset(MinimedStats *st);
@@ -56,6 +67,10 @@ void minimed_stats_add_glucose(MinimedStats *st, uint32_t ts, int32_t mgdl);
 //! Insulin delivered at `ts`, in units: a bolus, or the algorithm's microbolus (counted as basal).
 void minimed_stats_add_bolus(MinimedStats *st, uint32_t ts, float units);
 void minimed_stats_add_micro(MinimedStats *st, uint32_t ts, float units);
+
+//! Carbohydrates entered at `ts`, in grams. The average counts whole days back from now, so meals
+//! at different times of the day weigh the same.
+void minimed_stats_add_carbs(MinimedStats *st, uint32_t ts, uint16_t grams);
 
 //! The manual-mode basal rate from `ts` on (U/h); 0 when the algorithm delivers basal.
 void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h);

@@ -804,6 +804,31 @@ static void section_stats(void) {
   check("stats: old insulin drops out", sum.basal_cu == 0 && sum.bolus_cu == 0);
 
   minimed_stats_reset(&st);
+  minimed_stats_add_carbs(&st, t0, 40);
+  minimed_stats_add_carbs(&st, t0 + 60, 20); // same slot: adds
+  minimed_stats_add_carbs(&st, t0 + 4 * 3600, 25);
+  minimed_stats_add_carbs(&st, t0 + 5 * 3600, 0); // a bolus without carbs
+  minimed_stats_summary(&st, t0 + 6 * 3600, &sum);
+  check("stats: carbs add up", sum.carbs_g == 85);
+  minimed_stats_summary(&st, t0 + 26 * 3600, &sum);
+  check("stats: carbs older than 24 h drop out", sum.carbs_g == 25);
+
+  // Three days of meals at changing times: the average counts whole days back from now.
+  minimed_stats_reset(&st);
+  const uint32_t d0 = t0 - t0 % 86400;
+  minimed_stats_set_insulin_since(&st, d0);
+  minimed_stats_add_carbs(&st, d0 + 3600, 60);          // day 1, morning
+  minimed_stats_add_carbs(&st, d0 + 86400 + 20 * 3600, 90); // day 2, evening
+  minimed_stats_add_carbs(&st, d0 + 2 * 86400 + 12 * 3600, 30);
+  minimed_stats_summary(&st, d0 + 3 * 86400 + 1800, &sum);
+  check("stats: carbs average over three whole days", sum.carbs_days == 3 && sum.carbs_avg_g == 60);
+  check("stats: carbs last 24 h is its own sum", sum.carbs_g == 30);
+  minimed_stats_summary(&st, d0 + 20 * 3600, &sum);
+  check("stats: no whole day yet, no average", sum.carbs_days == 0 && sum.carbs_avg_g == 0);
+  minimed_stats_summary(&st, d0 + 86400 + 600, &sum);
+  check("stats: one whole day", sum.carbs_days == 1 && sum.carbs_avg_g == 60);
+
+  minimed_stats_reset(&st);
   minimed_stats_set_basal_rate(&st, t0, 1.2f);
   minimed_stats_summary(&st, t0 + 5 * 3600, &sum);
   check("stats: manual basal integrates the rate", sum.basal_cu == 600);
