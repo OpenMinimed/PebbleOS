@@ -66,6 +66,10 @@ void minimed_sake_sender_send_meal(uint16_t grams, uint32_t timestamp);
 //! from the BT host task; the actual send runs on KernelMain.
 void minimed_sake_sender_send_bg_entry(uint16_t mgdl, uint32_t timestamp);
 
+//! Drop the meals and fingerstick entries stamped in [from_ts, to_ts]. A backfill replays that span
+//! from the pump's log, so what was stamped on arrival there would otherwise show twice.
+void minimed_sake_sender_forget_entries(uint32_t from_ts, uint32_t to_ts);
+
 //! The hypo (treat-or-wait) model's recommendation for the current falling low, 0-100 (see
 //! sugar_predictor/INTEGRATION.md's treat_pct), plus p_low_pct (P(nadir < 70), 0-100) as the
 //! confidence number the watchface displays next to its TREAT/WATCH decision -- treat_pct alone

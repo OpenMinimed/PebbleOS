@@ -12,6 +12,7 @@
 #include <pbl/pp/protocol.h>
 #include <pbl/pp/transport.h>
 #include "pbl/util/size.h"
+#include <pbl/kernel/mutex.h>
 #include "pbl/util/uuid.h"
 #include "pebble_glucose_protocol.h"
 #include "popups/minimed_sake_ui.h"
@@ -117,6 +118,11 @@ static uint32_t s_bg_entry_ts[MINIMED_BG_ENTRY_LIST_MAX];
 static uint16_t s_bg_entry_mgdl[MINIMED_BG_ENTRY_LIST_MAX];
 static uint8_t s_bg_entry_count;
 
+// The meal and fingerstick lists are written by the MiniMed task and read by the push on
+// KernelMain, which preempts it: an insert is a memmove plus two stores, so an unlocked read can
+// see a doubled or half-written entry. Leaf lock, held for a few stores only.
+static PBL_MUTEX_DEFINE(s_list_lock);
+
 // An entry seen live is stamped on arrival and replayed by the next backfill on the pump's clock,
 // a little earlier: the same value this close together is the same entry.
 #define LIST_SAME_SECS (5 * 60)
@@ -129,6 +135,7 @@ static MinimedGraph s_graph;
 // draining to ~2.7 KB, 2026-09-09). Only re-serialize the graph when it changed, or on a full BG
 // push (which the watchface treats as a fresh-data event and expects a graph with).
 static bool s_graph_dirty;
+static bool s_bg_dirty; // a new BG reading arrived since the last graph serialize
 
 // True when any pushable state changed since the last frame went out. Setters only store state and
 // mark this; one commit per unit of pump work schedules the push, so a frame is never built from
@@ -371,9 +378,10 @@ static void prv_push_bg_cb(void *unused) {
   // IOB/status-only push, which under bursts was draining the heap.
   bool graph_present = false;
   uint16_t graph_len = 0;
-  if (have_bg && send_graph && (s_graph_dirty || (caps & CAP_BG))) {
+  if (have_bg && send_graph && (s_graph_dirty || ((caps & CAP_BG) && s_bg_dirty))) {
     graph_len = minimed_graph_serialize(&s_graph, graph_window_secs, graph);
     s_graph_dirty = false;
+    s_bg_dirty = false;
     graph_present = true;
   }
 
@@ -437,6 +445,7 @@ static void prv_push_bg_cb(void *unused) {
     res |= dict_write_uint8(&iter, KEY_HYPO_P_LOW_PCT, s_hypo_p_low);
     n += 2;
   }
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
   if (s_meal_valid && (caps & CAP_MEAL)) {
     // Legacy single-meal fields: the newest entry in the list, for a watchface that predates
     // CAP_MEAL_LIST.
@@ -453,6 +462,7 @@ static void prv_push_bg_cb(void *unused) {
         prv_write_list(&iter, KEY_BG_ENTRY_LIST, s_bg_entry_ts, s_bg_entry_mgdl, s_bg_entry_count);
     n++;
   }
+  pbl_mutex_unlock(&s_list_lock);
   // Omit the graph key entirely until there is a point to plot -- a zero-length byte array would
   // tell the watchface that "count=0" is a real, parseable graph.
   if (graph_present && graph_len > 0) {
@@ -485,6 +495,7 @@ static void prv_ack_and_resend_cb(void *ctx) {
   prv_inject(sizeof(*ack));
   minimed_sake_log_evt("wf ready ping");
   s_last_push_ticks = 0; // a resend request: do not let the coalesce swallow it
+  s_bg_dirty = true;     // and send the graph again with the rest
   prv_push_bg_cb(NULL);
 }
 
@@ -568,9 +579,13 @@ void minimed_sake_sender_send_bg(const char *bg_str, uint32_t timestamp) {
   // Written on the BT host task, consumed on KernelMain. A torn read would garble one displayed
   // value for one 60s poll cycle -- tolerable, matching the MiniMed pump link's lock-free logging
   // approach.
+  if (s_bg_timestamp == timestamp && strncmp(s_bg_str, bg_str, sizeof(s_bg_str) - 1) == 0) {
+    return; // the same reading again: nothing for the watchface to redraw
+  }
   strncpy(s_bg_str, bg_str, sizeof(s_bg_str) - 1);
   s_bg_str[sizeof(s_bg_str) - 1] = '\0';
   s_bg_timestamp = timestamp;
+  s_bg_dirty = true;
   s_dirty = true;
 }
 
@@ -613,6 +628,9 @@ void minimed_sake_sender_backfill_graph(const uint32_t *timestamps, const int16_
 void minimed_sake_sender_send_iob(const char *iob_str) {
   // Same lock-free discipline as send_bg. Deliberately does NOT touch s_bg_timestamp: an IOB
   // update must not make a stale BG look fresh (the watchface keys staleness off the BG timestamp).
+  if (strncmp(s_iob_str, iob_str, sizeof(s_iob_str) - 1) == 0) {
+    return;
+  }
   strncpy(s_iob_str, iob_str, sizeof(s_iob_str) - 1);
   s_iob_str[sizeof(s_iob_str) - 1] = '\0';
   s_dirty = true;
@@ -620,6 +638,10 @@ void minimed_sake_sender_send_iob(const char *iob_str) {
 
 void minimed_sake_sender_send_status(const char *status_str, uint32_t start, uint32_t end) {
   // Same lock-free discipline as send_iob; likewise leaves s_bg_timestamp alone.
+  if (s_status_start == start && s_status_end == end &&
+      strncmp(s_status_str, status_str, sizeof(s_status_str) - 1) == 0) {
+    return;
+  }
   strncpy(s_status_str, status_str, sizeof(s_status_str) - 1);
   s_status_str[sizeof(s_status_str) - 1] = '\0';
   s_status_start = start;
@@ -643,12 +665,18 @@ void minimed_sake_sender_commit(void) {
 void minimed_sake_sender_send_pump_link_state(uint8_t state) {
   // Same lock-free discipline as send_bg/send_iob/send_status: written here (BT host task or
   // KernelMain, depending on caller), read on KernelMain during the push.
+  if (s_pump_link_state == state) {
+    return;
+  }
   s_pump_link_state = state;
   s_dirty = true;
 }
 
 void minimed_sake_sender_send_total_iob(const char *iob_str) {
   // Same lock-free discipline as send_iob.
+  if (strncmp(s_iob_total_str, iob_str, sizeof(s_iob_total_str) - 1) == 0) {
+    return;
+  }
   strncpy(s_iob_total_str, iob_str, sizeof(s_iob_total_str) - 1);
   s_iob_total_str[sizeof(s_iob_total_str) - 1] = '\0';
   s_dirty = true;
@@ -656,8 +684,13 @@ void minimed_sake_sender_send_total_iob(const char *iob_str) {
 
 void minimed_sake_sender_send_prediction(bool valid, int32_t mgdl) {
   // Same lock-free discipline as the other setters.
-  s_pred_valid = valid && mgdl > 0;
-  s_pred_mgdl = (uint16_t)(mgdl > 0 ? (mgdl > 1000 ? 1000 : mgdl) : 0);
+  const bool pred_valid = valid && mgdl > 0;
+  const uint16_t pred_mgdl = (uint16_t)(mgdl > 0 ? (mgdl > 1000 ? 1000 : mgdl) : 0);
+  if (s_pred_valid == pred_valid && s_pred_mgdl == pred_mgdl) {
+    return;
+  }
+  s_pred_valid = pred_valid;
+  s_pred_mgdl = pred_mgdl;
   s_dirty = true;
 }
 
@@ -695,38 +728,84 @@ static bool prv_list_insert(uint32_t *ts, uint16_t *value, uint8_t *count, uint8
   return true;
 }
 
-void minimed_sake_sender_send_meal(uint16_t grams, uint32_t timestamp) {
-  // Same lock-free discipline as the other setters.
-  if (!prv_list_insert(s_meal_list_ts, s_meal_list_g, &s_meal_list_count, MINIMED_MEAL_LIST_MAX,
-                       timestamp, grams)) {
-    return;
+// Legacy single-meal fields: the newest entry, i.e. the tail of the sorted list. Lock held.
+static void prv_meal_legacy_update(void) {
+  s_meal_valid = s_meal_list_count > 0;
+  if (s_meal_valid) {
+    s_meal_grams = s_meal_list_g[s_meal_list_count - 1];
+    s_meal_timestamp = s_meal_list_ts[s_meal_list_count - 1];
   }
+}
 
-  // Legacy single-meal fields: the newest entry, i.e. the tail of the sorted list.
-  s_meal_grams = s_meal_list_g[s_meal_list_count - 1];
-  s_meal_timestamp = s_meal_list_ts[s_meal_list_count - 1];
-  s_meal_valid = true;
-  s_dirty = true;
+void minimed_sake_sender_send_meal(uint16_t grams, uint32_t timestamp) {
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  if (prv_list_insert(s_meal_list_ts, s_meal_list_g, &s_meal_list_count, MINIMED_MEAL_LIST_MAX,
+                      timestamp, grams)) {
+    prv_meal_legacy_update();
+    s_dirty = true;
+  }
+  pbl_mutex_unlock(&s_list_lock);
+}
+
+// Drop the entries in [from_ts, to_ts] from a list, keeping it sorted.
+static bool prv_list_remove_range(uint32_t *ts, uint16_t *value, uint8_t *count, uint32_t from_ts,
+                                  uint32_t to_ts) {
+  uint8_t kept = 0;
+  for (uint8_t i = 0; i < *count; i++) {
+    if (ts[i] >= from_ts && ts[i] <= to_ts) {
+      continue;
+    }
+    ts[kept] = ts[i];
+    value[kept] = value[i];
+    kept++;
+  }
+  const bool changed = kept != *count;
+  *count = kept;
+  return changed;
+}
+
+void minimed_sake_sender_forget_entries(uint32_t from_ts, uint32_t to_ts) {
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  const bool meals = prv_list_remove_range(s_meal_list_ts, s_meal_list_g, &s_meal_list_count,
+                                           from_ts, to_ts);
+  const bool bgs = prv_list_remove_range(s_bg_entry_ts, s_bg_entry_mgdl, &s_bg_entry_count,
+                                         from_ts, to_ts);
+  if (meals) {
+    prv_meal_legacy_update();
+  }
+  if (meals || bgs) {
+    s_dirty = true;
+  }
+  pbl_mutex_unlock(&s_list_lock);
 }
 
 void minimed_sake_sender_send_bg_entry(uint16_t mgdl, uint32_t timestamp) {
-  // Same lock-free discipline as the other setters.
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
   if (prv_list_insert(s_bg_entry_ts, s_bg_entry_mgdl, &s_bg_entry_count, MINIMED_BG_ENTRY_LIST_MAX,
                       timestamp, mgdl)) {
     s_dirty = true;
   }
+  pbl_mutex_unlock(&s_list_lock);
 }
 
 void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_pct) {
   // Same lock-free discipline as the other setters.
+  const uint8_t pct = valid ? treat_pct : 0;
+  const uint8_t p_low = valid ? p_low_pct : 0;
+  if (s_hypo_valid == valid && s_hypo_pct == pct && s_hypo_p_low == p_low) {
+    return;
+  }
   s_hypo_valid = valid;
-  s_hypo_pct = valid ? treat_pct : 0;
-  s_hypo_p_low = valid ? p_low_pct : 0;
+  s_hypo_pct = pct;
+  s_hypo_p_low = p_low;
   s_dirty = true;
 }
 
 void minimed_sake_sender_send_trend_arrow(bool valid, uint8_t trend) {
   // Same lock-free discipline as send_bg/send_iob/send_status.
+  if (s_trend_valid == valid && s_trend_arrow == trend) {
+    return;
+  }
   s_trend_valid = valid;
   s_trend_arrow = trend;
   s_dirty = true;
