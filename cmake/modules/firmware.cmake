@@ -122,6 +122,9 @@ function(pbl_link_firmware)
     -Wl,--gc-sections
     # The QEMU gdb proxy reads this to walk the thread list.
     -Wl,--undefined=pbl_kernel_debug_layout
+    # Only assembly references these; the linker plugin cannot see that under LTO.
+    -Wl,--undefined=kernel_prep_c
+    -Wl,--undefined=pbl_kernel_syscall_exit
     -Wl,--build-id=sha1
     -Wl,--sort-section=alignment
     -Wl,--print-memory-usage
