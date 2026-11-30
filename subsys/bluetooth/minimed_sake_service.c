@@ -205,6 +205,12 @@ static void prv_pump_adv_rotate_work_fn(struct pbl_work *work) {
   if (minimed_sake_get_mode() != MinimedSakeModeDual) {
     return;
   }
+  // Phone and pump both connected: the connection pool is full, so no advertisement can start
+  // and each cycle would only wake the work queue to be rejected. Either link dropping re-arms
+  // this through the disconnect handler's advert update.
+  if (bt_link_is_connected() && minimed_sake_pump_connected()) {
+    return;
+  }
   if (bt_link_is_connected() || minimed_sake_pump_connected()) {
     // A link is up: the pump advert airs on its own alongside it (while_connected).
     if (!s_pump_adv_slice_on) {
