@@ -14,6 +14,7 @@
 #include "applib/ui/ui.h"
 #include <pbl/kernel/malloc.h>
 #include <applib/app_malloc.h>
+#include "minimed_session.h"
 #include "minimed_settings.h"
 #include "pbl/util/size.h"
 #include "popups/minimed_sake_ui.h"
@@ -22,6 +23,7 @@
 #include "shell/prefs.h"
 #include "system/version.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +62,16 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
+#define STATS_ROWS 10
+
+typedef struct {
+  Window window;
+  MenuLayer menu;
+  AppTimer *timer;
+  char title[STATS_ROWS][16];
+  char value[STATS_ROWS][36];
+} StatsWindow;
+
 typedef struct {
   Window window;
   MenuLayer menu;
@@ -67,6 +79,7 @@ typedef struct {
   AppTimer *refresh_timer;
   ToggleWindow toggle;
   LogWindow log;
+  StatsWindow stats;
 } MinimedSakeAppData;
 
 static bool prv_item_on(const ToggleItem *item) {
@@ -172,6 +185,131 @@ static void prv_log_unload(Window *window) {
   log->timer = NULL;
   log->swipe_recognizer = NULL;
   text_layer_deinit(&log->text);
+}
+
+// Stats window: the last 24 hours and the pump's consumables
+//////////////////////////////////////////////////////////////
+
+static void prv_stats_row(StatsWindow *w, int row, const char *title, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
+
+static void prv_stats_row(StatsWindow *w, int row, const char *title, const char *fmt, ...) {
+  strncpy(w->title[row], title, sizeof(w->title[row]) - 1);
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(w->value[row], sizeof(w->value[row]), fmt, ap);
+  va_end(ap);
+}
+
+// Duration in minutes as "6d 4h", or "3h 20m" under a day.
+static void prv_stats_duration(char *buf, size_t size, int32_t min) {
+  if (min >= 24 * 60) {
+    snprintf(buf, size, "%ldd %ldh", (long)(min / (24 * 60)), (long)(min % (24 * 60) / 60));
+  } else {
+    snprintf(buf, size, "%ldh %02ldm", (long)(min / 60), (long)(min % 60));
+  }
+}
+
+static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
+  if (pct == MINIMED_STATS_UNKNOWN_PCT) {
+    snprintf(buf, size, "-");
+  } else {
+    snprintf(buf, size, "%u %%", (unsigned)pct);
+  }
+}
+
+static void prv_stats_refresh(StatsWindow *w) {
+  MinimedStatsView v;
+  minimed_session_get_stats(&v);
+  const MinimedStatsSummary *d = &v.day;
+  char buf[20];
+
+  if (d->glucose_n == 0) {
+    prv_stats_row(w, 0, "Time in range", "no data");
+    prv_stats_row(w, 1, "Average", "no data");
+    prv_stats_row(w, 2, "CV", "no data");
+  } else {
+    // mmol/L to one decimal, with the pump's own constant (see the session's CGM display).
+    const int32_t tenths = ((int32_t)d->mean_mgdl * 100000 + 90091) / 180182;
+    prv_stats_row(w, 0, "Time in range", "In %u%%, Under %u%%, Over %u%%",
+                  (unsigned)(100 - (d->low_x10 + 5) / 10 - (d->high_x10 + 5) / 10),
+                  (unsigned)((d->low_x10 + 5) / 10), (unsigned)((d->high_x10 + 5) / 10));
+    prv_stats_row(w, 1, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
+    prv_stats_row(w, 2, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
+  }
+  prv_stats_pct(buf, sizeof(buf), v.gst_batt_pct);
+  prv_stats_row(w, 3, "Sensor battery", "%s", buf);
+  prv_stats_pct(buf, sizeof(buf), v.pump_batt_pct);
+  prv_stats_row(w, 4, "Pump battery", "%s", buf);
+  if (v.sensor_left_min == MINIMED_STATS_UNKNOWN_MIN) {
+    prv_stats_row(w, 5, "Sensor left", "-");
+  } else {
+    prv_stats_duration(buf, sizeof(buf), v.sensor_left_min);
+    prv_stats_row(w, 5, "Sensor left", "%s", buf);
+  }
+  if (v.set_age_min == MINIMED_STATS_UNKNOWN_MIN) {
+    prv_stats_row(w, 6, "Set running", "-");
+  } else {
+    prv_stats_duration(buf, sizeof(buf), v.set_age_min);
+    prv_stats_row(w, 6, "Set running", "%s", buf);
+  }
+  const uint32_t total_cu = d->basal_cu + d->bolus_cu;
+  if (d->ins_cov == 0) {
+    prv_stats_row(w, 7, "Basal 24h", "no data");
+    prv_stats_row(w, 8, "Bolus 24h", "no data");
+  } else {
+    const unsigned long basal_pct =
+        total_cu ? (d->basal_cu * 100 + total_cu / 2) / total_cu : 0;
+    prv_stats_row(w, 7, "Basal 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->basal_cu / 100),
+                  (unsigned long)(d->basal_cu % 100), basal_pct);
+    prv_stats_row(w, 8, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
+                  (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
+  }
+  if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
+    prv_stats_row(w, 9, "Tank left", "-");
+  } else if (v.tank_days_x10 == MINIMED_STATS_UNKNOWN_MIN) {
+    prv_stats_row(w, 9, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
+                  (long)((v.reservoir_mu + 50) % 1000 / 100));
+  } else {
+    prv_stats_row(w, 9, "Tank left", "%ld.%ld U, %s%ld.%ld days",
+                  (long)((v.reservoir_mu + 50) / 1000), (long)((v.reservoir_mu + 50) % 1000 / 100),
+                  d->ins_cov < 100 ? "~" : "", (long)(v.tank_days_x10 / 10),
+                  (long)(v.tank_days_x10 % 10));
+  }
+  menu_layer_reload_data(&w->menu);
+}
+
+static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *context) {
+  return STATS_ROWS;
+}
+
+static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
+  const StatsWindow *w = context;
+  menu_cell_basic_draw(ctx, cell, w->title[index->row], w->value[index->row], NULL);
+}
+
+static void prv_stats_timer_cb(void *context) {
+  StatsWindow *w = context;
+  prv_stats_refresh(w);
+  w->timer = app_timer_register(SAKE_APP_MENU_REFRESH_MS * 5, prv_stats_timer_cb, w);
+}
+
+static void prv_stats_load(Window *window) {
+  StatsWindow *w = window_get_user_data(window);
+  prv_init_menu(&w->menu, window, w,
+                &(MenuLayerCallbacks){
+                  .get_num_rows = prv_stats_num_rows,
+                  .draw_row = prv_stats_draw_row,
+                });
+  prv_stats_refresh(w);
+  w->timer = app_timer_register(SAKE_APP_MENU_REFRESH_MS * 5, prv_stats_timer_cb, w);
+}
+
+static void prv_stats_unload(Window *window) {
+  StatsWindow *w = window_get_user_data(window);
+  app_timer_cancel(w->timer);
+  w->timer = NULL;
+  menu_layer_deinit(&w->menu);
 }
 
 // Toggle submenu
@@ -312,8 +450,13 @@ static void prv_forget_select(MinimedSakeAppData *data) {
   prv_forget_push();
 }
 
+static void prv_stats_select(MinimedSakeAppData *data) {
+  app_window_stack_push(&data->stats.window, true /* animated */);
+}
+
 static const RootItem s_root_items[] = {
   {"Log", 0, NULL, prv_log_select},
+  {"Stats", 0, NULL, prv_stats_select},
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
@@ -392,6 +535,8 @@ static void prv_handle_init(void) {
 
   prv_window_init(&data->log.window, WINDOW_NAME("MiniMed Log"), &data->log,
                   (WindowHandlers){.load = prv_log_load, .unload = prv_log_unload});
+  prv_window_init(&data->stats.window, WINDOW_NAME("MiniMed Stats"), &data->stats,
+                  (WindowHandlers){.load = prv_stats_load, .unload = prv_stats_unload});
   prv_window_init(&data->toggle.window, WINDOW_NAME("MiniMed Toggles"), &data->toggle,
                   (WindowHandlers){.load = prv_toggle_load, .unload = prv_toggle_unload});
   prv_window_init(&data->window, WINDOW_NAME("MiniMed App"), data,
