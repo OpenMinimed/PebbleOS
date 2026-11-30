@@ -2632,7 +2632,7 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   out->sensor_left_min = MINIMED_STATS_UNKNOWN_MIN;
   out->set_age_min = MINIMED_STATS_UNKNOWN_MIN;
   out->reservoir_mu = MINIMED_STATS_UNKNOWN_MIN;
-  out->tank_days_x10 = MINIMED_STATS_UNKNOWN_MIN;
+  out->tank_min = MINIMED_STATS_UNKNOWN_MIN;
 
   const uint32_t expiry = minimed_sensor_reminder_expiration(&s_sensor_reminder);
   if (expiry != 0) {
@@ -2643,12 +2643,13 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   }
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;
-    // Reservoir units over units per day. The day's total is scaled up while less than a day of
+    // Reservoir over the day's insulin. The day's total is scaled up while less than a day of
     // insulin history is loaded, but not from less than a quarter of one.
     const uint32_t total_cu = out->day.basal_cu + out->day.bolus_cu;
     if (total_cu > 0 && out->day.ins_cov >= 25) {
       const uint32_t per_day_cu = total_cu * 100u / out->day.ins_cov;
-      out->tank_days_x10 = (int32_t)((uint32_t)s_stats_reservoir_mu / per_day_cu);
+      // milli-units over 0.01 U a day, in minutes: mu / (10 * cu) days * 1440
+      out->tank_min = (int32_t)((uint32_t)s_stats_reservoir_mu * 144u / per_day_cu);
     }
   }
 }
