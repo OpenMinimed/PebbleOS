@@ -17,6 +17,10 @@ void minimed_sensor_reminder_init(MinimedSensorReminder *state, uint32_t session
 //! Parse CGMS DateTime into local wall-clock seconds; convert with time_local_to_utc before use.
 bool minimed_sensor_reminder_parse_session_start(const uint8_t *plain, uint16_t len,
                                                  uint32_t *timestamp_out);
+//! The pump's own offset from UTC (time zone plus DST, seconds) from the same record, or false
+//! when it reports either as unknown. Local wall time minus this is UTC.
+bool minimed_sensor_reminder_parse_session_zone(const uint8_t *plain, uint16_t len,
+                                                int32_t *offset_secs_out);
 bool minimed_sensor_reminder_parse_expiration(const uint8_t *value, uint16_t len,
                                               uint16_t *minutes_out);
 

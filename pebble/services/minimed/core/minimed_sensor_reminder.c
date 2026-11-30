@@ -47,6 +47,16 @@ bool minimed_sensor_reminder_parse_session_start(const uint8_t *plain, uint16_t 
   return true;
 }
 
+bool minimed_sensor_reminder_parse_session_zone(const uint8_t *plain, uint16_t len,
+                                                int32_t *offset_secs_out) {
+  if (len != CGMS_START_TIME_BYTES) return false;
+  const int8_t tz = (int8_t)plain[7];  // 15-minute steps from UTC, -128 unknown
+  const uint8_t dst = plain[8];        // 15-minute steps, 255 unknown
+  if (tz == -128 || tz < -56 || tz > 56 || dst == 255 || dst > 8) return false;
+  *offset_secs_out = ((int32_t)tz + (int32_t)dst) * 900;
+  return true;
+}
+
 bool minimed_sensor_reminder_parse_expiration(const uint8_t *value, uint16_t len,
                                               uint16_t *minutes_out) {
   if (len < SENSOR_EXPIRATION_VALUE_OFFSET + 2) return false;
