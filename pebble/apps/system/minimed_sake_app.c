@@ -10,7 +10,6 @@
 #include "applib/fonts/fonts.h"
 #include "applib/ui/dialogs/confirmation_dialog.h"
 #include "applib/ui/menu_layer.h"
-#include "applib/ui/recognizer/swipe.h"
 #include "applib/ui/ui.h"
 #include <pbl/kernel/malloc.h>
 #include <applib/app_malloc.h>
@@ -56,9 +55,9 @@ typedef struct {
 
 typedef struct {
   Window window;
+  ScrollLayer scroll;
   TextLayer text;
   AppTimer *timer;
-  Recognizer *swipe_recognizer;
   char buf[640];
 } LogWindow;
 
@@ -150,6 +149,13 @@ static void prv_log_refresh(LogWindow *log) {
   snprintf(log->buf, sizeof(log->buf), "%s%s%s\n%s%s", has_ver ? ver : "", has_ver ? " " : "", mode,
            score, minimed_sake_get_log());
   text_layer_set_text(&log->text, log->buf);
+
+  // Size the text to its content, so the scroll layer can page through a log longer than the screen.
+  const int16_t width = log->scroll.layer.bounds.size.w;
+  layer_set_frame(&log->text.layer, &GRect(0, 0, width, 2000));
+  const GSize content = app_text_layer_get_content_size(&log->text);
+  layer_set_frame(&log->text.layer, &GRect(0, 0, width, content.h));
+  scroll_layer_set_content_size(&log->scroll, GSize(width, content.h));
 }
 
 static void prv_log_timer_cb(void *context) {
@@ -158,23 +164,16 @@ static void prv_log_timer_cb(void *context) {
   log->timer = app_timer_register(SAKE_APP_REFRESH_MS, prv_log_timer_cb, log);
 }
 
-// Right swipe = swipe-back: acts like the physical Back button. The menus get this from MenuLayer.
-static void prv_log_swipe_handler(const Recognizer *recognizer, RecognizerEvent event) {
-  if ((event == RecognizerEvent_Completed) &&
-      (swipe_recognizer_get_direction(recognizer) == SwipeDirection_Right)) {
-    app_window_stack_pop(true);
-  }
-}
-
+// A ScrollLayer gives the log touch scrolling and a right swipe back, like the menus have, and
+// the Up and Down buttons scroll it.
 static void prv_log_load(Window *window) {
   LogWindow *log = window_get_user_data(window);
+  scroll_layer_init(&log->scroll, &window->layer.bounds);
+  scroll_layer_set_click_config_onto_window(&log->scroll, window);
   text_layer_init(&log->text, &window->layer.bounds);
   text_layer_set_font(&log->text, fonts_get_system_font(FONT_KEY_GOTHIC_14));
-  layer_add_child(&window->layer, &log->text.layer);
-  // The window owns the recognizer and destroys it on unload.
-  log->swipe_recognizer =
-      swipe_recognizer_create(prv_log_swipe_handler, NULL, SwipeDirection_Right);
-  window_attach_recognizer(window, log->swipe_recognizer);
+  scroll_layer_add_child(&log->scroll, &log->text.layer);
+  layer_add_child(&window->layer, scroll_layer_get_layer(&log->scroll));
   prv_log_refresh(log);
   log->timer = app_timer_register(SAKE_APP_REFRESH_MS, prv_log_timer_cb, log);
 }
@@ -183,8 +182,8 @@ static void prv_log_unload(Window *window) {
   LogWindow *log = window_get_user_data(window);
   app_timer_cancel(log->timer);
   log->timer = NULL;
-  log->swipe_recognizer = NULL;
   text_layer_deinit(&log->text);
+  scroll_layer_deinit(&log->scroll);
 }
 
 // Stats window: the last 24 hours and the pump's consumables
