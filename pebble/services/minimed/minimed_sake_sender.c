@@ -728,6 +728,22 @@ static bool prv_list_insert(uint32_t *ts, uint16_t *value, uint8_t *count, uint8
   return true;
 }
 
+// The meal list as one line, oldest first: grams and minutes ago. Lock held.
+static void prv_meal_list_log(const char *why, uint16_t grams, uint32_t timestamp) {
+  char list[96];
+  size_t n = 0;
+  const uint32_t now = (uint32_t)pbl_realtime();
+  list[0] = '\0';
+  for (uint8_t i = 0; i < s_meal_list_count && n + 14 < sizeof(list); i++) {
+    const long ago = now > s_meal_list_ts[i] ? (long)((now - s_meal_list_ts[i]) / 60) : 0;
+    n += (size_t)snprintf(list + n, sizeof(list) - n, "%s%ug/-%ldm", i ? " " : "",
+                          (unsigned)s_meal_list_g[i], ago);
+  }
+  const long ago = now > timestamp ? (long)((now - timestamp) / 60) : 0;
+  PBL_LOG_INFO("minimed: meals %s %ug/-%ldm -> %u: %s", why, (unsigned)grams, ago,
+               (unsigned)s_meal_list_count, list);
+}
+
 // Legacy single-meal fields: the newest entry, i.e. the tail of the sorted list. Lock held.
 static void prv_meal_legacy_update(void) {
   s_meal_valid = s_meal_list_count > 0;
@@ -742,7 +758,10 @@ void minimed_sake_sender_send_meal(uint16_t grams, uint32_t timestamp) {
   if (prv_list_insert(s_meal_list_ts, s_meal_list_g, &s_meal_list_count, MINIMED_MEAL_LIST_MAX,
                       timestamp, grams)) {
     prv_meal_legacy_update();
+    prv_meal_list_log("added", grams, timestamp);
     s_dirty = true;
+  } else {
+    prv_meal_list_log("ignored", grams, timestamp); // a duplicate, or older than the eight kept
   }
   pbl_mutex_unlock(&s_list_lock);
 }
@@ -772,6 +791,7 @@ void minimed_sake_sender_forget_entries(uint32_t from_ts, uint32_t to_ts) {
                                          from_ts, to_ts);
   if (meals) {
     prv_meal_legacy_update();
+    prv_meal_list_log("forgot", 0, from_ts);
   }
   if (meals || bgs) {
     s_dirty = true;
