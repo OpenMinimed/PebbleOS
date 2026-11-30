@@ -28,7 +28,7 @@ typedef struct {
   int32_t sensor_left_min; //!< or MINIMED_STATS_UNKNOWN_MIN
   int32_t set_age_min;     //!< since the infusion set was started, or unknown
   int32_t reservoir_mu;    //!< milli-units, or MINIMED_STATS_UNKNOWN_MIN
-  int32_t tank_days_x10;   //!< reservoir over the day's insulin, or MINIMED_STATS_UNKNOWN_MIN
+  int32_t tank_min;        //!< minutes the reservoir lasts at the day's insulin, or unknown
 } MinimedStatsView;
 
 //! Fill `out` from the session's current state. Safe from the app task.

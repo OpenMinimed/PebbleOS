@@ -267,14 +267,13 @@ static void prv_stats_refresh(StatsWindow *w) {
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
     prv_stats_row(w, 9, "Tank left", "-");
-  } else if (v.tank_days_x10 == MINIMED_STATS_UNKNOWN_MIN) {
+  } else if (v.tank_min == MINIMED_STATS_UNKNOWN_MIN) {
     prv_stats_row(w, 9, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100));
   } else {
-    prv_stats_row(w, 9, "Tank left", "%ld.%ld U, %s%ld.%ld days",
-                  (long)((v.reservoir_mu + 50) / 1000), (long)((v.reservoir_mu + 50) % 1000 / 100),
-                  d->ins_cov < 100 ? "~" : "", (long)(v.tank_days_x10 / 10),
-                  (long)(v.tank_days_x10 % 10));
+    prv_stats_duration(buf, sizeof(buf), v.tank_min);
+    prv_stats_row(w, 9, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
+                  (long)((v.reservoir_mu + 50) % 1000 / 100), d->ins_cov < 100 ? "~" : "", buf);
   }
   menu_layer_reload_data(&w->menu);
 }
