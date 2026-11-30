@@ -497,13 +497,15 @@ static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
 // An insulin event, once per record: the backfill and the live path can both see one.
 static void prv_stats_insulin(const MinimedHistEvent *ev, uint32_t ts) {
   if (ev->kind != MinimedHistEventInsulin && ev->kind != MinimedHistEventMicro &&
-      ev->kind != MinimedHistEventBasal) {
+      ev->kind != MinimedHistEventBasal && ev->kind != MinimedHistEventCarbs) {
     return;
   }
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   if (ev->seq > s_stats_hwm_seq) {
     s_stats_hwm_seq = ev->seq;
-    if (ev->kind == MinimedHistEventInsulin) {
+    if (ev->kind == MinimedHistEventCarbs) {
+      minimed_stats_add_carbs(&s_stats, ts, (uint16_t)(ev->value + 0.5f));
+    } else if (ev->kind == MinimedHistEventInsulin) {
       minimed_stats_add_bolus(&s_stats, ts, ev->value);
     } else if (ev->kind == MinimedHistEventMicro) {
       minimed_stats_add_micro(&s_stats, ts, ev->value);
@@ -768,6 +770,7 @@ static void prv_live_record(uint8_t rec_len) {
     PBL_LOG_INFO("minimed: meal %u g seq=%lu", (unsigned)meal.grams, (unsigned long)meal.seq);
     minimed_sake_sender_send_meal(meal.grams, (uint32_t)pbl_realtime());
     ev.kind = MinimedHistEventCarbs;
+    ev.seq = meal.seq;
     ev.value = (float)meal.grams;
     prv_live_event(&ev);
   } else if (minimed_history_parse_insulin(s_hist, rec_len, &ins)) {

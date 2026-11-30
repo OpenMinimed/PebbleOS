@@ -62,13 +62,13 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 10
+#define STATS_ROWS 12
 
 typedef struct {
   Window window;
   MenuLayer menu;
   AppTimer *timer;
-  char title[STATS_ROWS][16];
+  char title[STATS_ROWS][24];
   char value[STATS_ROWS][36];
 } StatsWindow;
 
@@ -265,14 +265,27 @@ static void prv_stats_refresh(StatsWindow *w) {
     prv_stats_row(w, 8, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
+  if (d->ins_cov < 25) {
+    prv_stats_row(w, 9, "Carbs last 24h", "no data");
+  } else {
+    // Scaled up while less than a day of history is loaded.
+    prv_stats_row(w, 9, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
+                  (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
+  }
+  if (d->carbs_days == 0) {
+    prv_stats_row(w, 10, "Carbs average per day", "no data");
+  } else {
+    prv_stats_row(w, 10, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+                  (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
+  }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 9, "Tank left", "-");
+    prv_stats_row(w, 11, "Tank left", "-");
   } else if (v.tank_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 9, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 11, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100));
   } else {
     prv_stats_duration(buf, sizeof(buf), v.tank_min);
-    prv_stats_row(w, 9, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 11, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100), d->ins_cov < 100 ? "~" : "", buf);
   }
   menu_layer_reload_data(&w->menu);
