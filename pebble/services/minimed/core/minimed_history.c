@@ -85,12 +85,12 @@ static float prv_medfloat32(const uint8_t *p) {
       (p[2] == 0x80 && p[1] == 0x00 && p[0] <= 0x02)) {
     return -1.0f;
   }
-  double v = (double)mant;
-  for (int e = exp; e > 0; e--)
-    v *= 10.0;
-  for (int e = exp; e < 0; e++)
-    v /= 10.0;
-  return (float)v;
+  // Single precision: the Pebble 2 Duo has an FPU for it, and double would link in soft-float.
+  // Powers of ten up to 10^10 are exact in a float, so there is one rounding step.
+  float scale = 1.0f;
+  for (int e = exp < 0 ? -exp : exp; e > 0 && scale < 1e10f; e--)
+    scale *= 10.0f;
+  return exp < 0 ? (float)mant / scale : (float)mant * scale;
 }
 
 bool minimed_history_parse_insulin(const uint8_t *rec, uint16_t len, MinimedHistInsulin *out) {
