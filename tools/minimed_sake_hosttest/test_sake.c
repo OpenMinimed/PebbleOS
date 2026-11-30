@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "minimed_stats.h"
 #include <time.h>
 
 static int g_pass, g_fail;
@@ -763,6 +764,52 @@ static void section_set_reminder(void) {
         !minimed_set_reminder_evening_due(&state, thu_evening));
   check("evening notification repeats the next day while unchanged",
         minimed_set_reminder_evening_due(&state, make_local_epoch(2026, 9, 18, 20, 0)));
+}
+
+
+static void section_stats(void) {
+  static MinimedStats st;
+  MinimedStatsSummary sum;
+  const uint32_t t0 = 1796000000u;
+  minimed_stats_reset(&st);
+  minimed_stats_summary(&st, t0, &sum);
+  check("stats: empty window has no readings", sum.glucose_n == 0 && sum.basal_cu == 0);
+  // Ten readings: two low, five in range, three high, 5 minutes apart.
+  const int32_t vals[10] = {60, 65, 100, 110, 120, 130, 140, 200, 220, 250};
+  for (int i = 0; i < 10; i++)
+    minimed_stats_add_glucose(&st, t0 + i * 300, vals[i]);
+  minimed_stats_add_glucose(&st, t0 + 9 * 300 + 30, 250); // same slot: replaces, no double count
+  minimed_stats_summary(&st, t0 + 9 * 300, &sum);
+  check("stats: n counts slots once", sum.glucose_n == 10);
+  check("stats: time in range split", sum.low_x10 == 200 && sum.high_x10 == 300 &&
+                                          sum.in_x10 == 500);
+  check("stats: mean", sum.mean_mgdl == 140);
+  check("stats: cv near 44 percent", sum.cv_x10 > 420 && sum.cv_x10 < 460);
+  minimed_stats_summary(&st, t0 + 9 * 300 + 25 * 3600, &sum);
+  check("stats: readings older than 24 h drop out", sum.glucose_n == 0);
+  // A past reading inserted after newer ones lands in its slot.
+  minimed_stats_add_glucose(&st, t0 - 600, 90);
+  minimed_stats_summary(&st, t0 + 9 * 300, &sum);
+  check("stats: past reading counts", sum.glucose_n == 11);
+
+  minimed_stats_reset(&st);
+  minimed_stats_add_micro(&st, t0, 0.5f);
+  minimed_stats_add_micro(&st, t0 + 300, 0.25f);
+  minimed_stats_add_bolus(&st, t0 + 3600, 4.0f);
+  minimed_stats_set_insulin_since(&st, t0 - 12 * 3600);
+  minimed_stats_summary(&st, t0 + 7200, &sum);
+  check("stats: micro is basal, bolus is bolus", sum.basal_cu == 75 && sum.bolus_cu == 400);
+  check("stats: insulin coverage half", sum.ins_cov > 50 && sum.ins_cov < 65);
+  minimed_stats_summary(&st, t0 + 30 * 3600, &sum);
+  check("stats: old insulin drops out", sum.basal_cu == 0 && sum.bolus_cu == 0);
+
+  minimed_stats_reset(&st);
+  minimed_stats_set_basal_rate(&st, t0, 1.2f);
+  minimed_stats_summary(&st, t0 + 5 * 3600, &sum);
+  check("stats: manual basal integrates the rate", sum.basal_cu == 600);
+  minimed_stats_set_basal_rate(&st, t0 + 5 * 3600, 0.0f);
+  minimed_stats_summary(&st, t0 + 8 * 3600, &sum);
+  check("stats: algorithm basal stops the integral", sum.basal_cu == 600);
 }
 
 static void section_sensor_reminder(void) {
@@ -1702,6 +1749,7 @@ int main(void) {
   section_status();
   section_set_reminder();
   section_sensor_reminder();
+  section_stats();
   section_annunciation();
   section_announce();
   section_predict();
