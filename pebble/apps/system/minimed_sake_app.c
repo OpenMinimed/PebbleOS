@@ -572,8 +572,17 @@ static void s_main(void) {
 }
 
 const PebbleProcessMd *minimed_sake_app_get_info(void) {
+  // The install id is looked up by UUID. Without one the app runs with an invalid id and takes no
+  // part in the system touch navigation, which only system apps with a valid id join.
   static const PebbleProcessMdSystem s_info = {
-    .common.main_func = s_main,
+    .common =
+        {
+          .main_func = s_main,
+          // UUID: 08136455-d1f8-4713-98e5-83f6cde0eea0
+          .uuid =
+              {0x08, 0x13, 0x64, 0x55, 0xd1, 0xf8, 0x47, 0x13, 0x98, 0xe5, 0x83, 0xf6, 0xcd, 0xe0,
+               0xee, 0xa0},
+        },
     .name = "MiniMed App",
   };
   return (const PebbleProcessMd *)&s_info;
