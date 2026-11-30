@@ -55,7 +55,7 @@ static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
     const int32_t pred = (int32_t)(p.mgdl + 0.5f);
     PBL_LOG_INFO("minimed: predict %ld mg/dL in 30 min (now %ld, %+ld), %lums", (long)pred,
                  (long)mgdl, (long)(pred - mgdl), (unsigned long)predict_ms);
-    PBL_LOG_INFO(
+    PBL_LOG_DBG(
         "minimed: predict inputs bg=%u/48 cells, slope15=%+d.%d mg/dL/min, ins4h=%d.%02dU, "
         "carb4h=%dg, hour=%u",
         p.bg_cells, p.slope_x10 / 10, (p.slope_x10 < 0 ? -p.slope_x10 : p.slope_x10) % 10,
@@ -103,7 +103,7 @@ static void prv_score(uint32_t ts, int32_t mgdl) {
              (unsigned long)s_pred_score.count, scored ? (long)err : 0L);
   }
   minimed_sake_log(line);
-  PBL_LOG_INFO("minimed: predict %s", line);
+  PBL_LOG_DBG("minimed: predict %s", line);
 }
 
 // A live reading (not a backfilled one): score the forecast that came due, feed the predictor

@@ -93,7 +93,7 @@ void minimed_hypo_check(const MinimedPredictWindow *win, const char *bg_str) {
       early ? " (early fast-fall)" : "", (int)(h.treat_pct + 0.5f),
       (long)(h.nadir_untreated + 0.5f), (long)(h.nadir_treated + 0.5f),
       (long)(h.mins_untreated + 0.5f), (long)(h.mins_treated + 0.5f), (unsigned long)hypo_ms);
-  PBL_LOG_INFO("minimed: hypo p_low=%d pct p_severe=%d pct p_over=%d pct",
+  PBL_LOG_DBG("minimed: hypo p_low=%d pct p_severe=%d pct p_over=%d pct",
                (int)(h.p_low * 100.0f + 0.5f), (int)(h.p_severe * 100.0f + 0.5f),
                (int)(h.p_over * 100.0f + 0.5f));
   char line[64];
