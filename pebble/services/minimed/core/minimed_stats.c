@@ -3,11 +3,25 @@
 
 #include "minimed_stats.h"
 
-#include <math.h>
 #include <string.h>
 
 void minimed_stats_reset(MinimedStats *st) {
   memset(st, 0, sizeof(*st));
+}
+
+// Integer square root, rounded down. No FPU or libm: the double math it replaces linked in about
+// 4 KB of soft-float on the Pebble 2 Duo.
+static uint32_t prv_isqrt(uint64_t v) {
+  uint64_t root = 0;
+  for (uint64_t bit = 1ull << 62; bit != 0; bit >>= 2) {
+    if (v >= root + bit) {
+      v -= root + bit;
+      root = (root >> 1) + bit;
+    } else {
+      root >>= 1;
+    }
+  }
+  return (uint32_t)root;
 }
 
 static uint8_t prv_encode(int32_t mgdl) {
@@ -146,7 +160,7 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
 
   const uint32_t now_slot = now / MINIMED_STATS_GLUC_SECS;
   uint32_t n = 0, low = 0, high = 0;
-  double sum = 0.0, sumsq = 0.0;
+  uint32_t sum = 0, sumsq = 0; // 288 readings of at most 294 mg/dL fit both
   if (st->gluc_have) {
     for (uint32_t k = 0; k < MINIMED_STATS_GLUC_SLOTS; k++) {
       const uint32_t slot = st->gluc_head >= k ? st->gluc_head - k : 0;
@@ -167,21 +181,20 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
       } else if (mgdl > MINIMED_STATS_HIGH_MGDL) {
         high++;
       }
-      sum += mgdl;
-      sumsq += (double)mgdl * mgdl;
+      sum += (uint32_t)mgdl;
+      sumsq += (uint32_t)(mgdl * mgdl);
     }
   }
   if (n > 0) {
-    const double mean = sum / n;
-    const double var = sumsq / n - mean * mean;
-    const double sd = var > 0.0 ? sqrt(var) : 0.0;
+    // sd / mean = sqrt(n * sumsq - sum^2) / sum
+    const uint64_t spread = (uint64_t)n * sumsq - (uint64_t)sum * sum;
     out->glucose_n = (uint16_t)n;
     out->glucose_cov = (uint16_t)(n * 100 / MINIMED_STATS_GLUC_SLOTS);
     out->low_x10 = (uint16_t)((low * 1000 + n / 2) / n);
     out->high_x10 = (uint16_t)((high * 1000 + n / 2) / n);
     out->in_x10 = (uint16_t)(1000 - out->low_x10 - out->high_x10);
-    out->mean_mgdl = (uint16_t)(mean + 0.5);
-    out->cv_x10 = (uint16_t)(mean > 0.0 ? sd / mean * 1000.0 + 0.5 : 0.0);
+    out->mean_mgdl = (uint16_t)((sum + n / 2) / n);
+    out->cv_x10 = (uint16_t)(sum > 0 ? (prv_isqrt(spread) * 1000 + sum / 2) / sum : 0);
   }
 
   const uint32_t now_ins = now / MINIMED_STATS_INS_SECS;
