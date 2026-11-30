@@ -1,0 +1,67 @@
+/* SPDX-FileCopyrightText: 2026 Pal Marci */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+//! Rolling 24-hour statistics for the MiniMed app: glucose in 5-minute slots, insulin in
+//! 15-minute slots. Pure, like the rest of core/. Times are seconds on any one clock, as long as
+//! the caller uses the same clock throughout.
+
+#define MINIMED_STATS_WINDOW_SECS (24 * 60 * 60)
+#define MINIMED_STATS_GLUC_SECS   300
+#define MINIMED_STATS_GLUC_SLOTS  (MINIMED_STATS_WINDOW_SECS / MINIMED_STATS_GLUC_SECS)
+#define MINIMED_STATS_INS_SECS    900
+#define MINIMED_STATS_INS_SLOTS   (MINIMED_STATS_WINDOW_SECS / MINIMED_STATS_INS_SECS)
+
+//! A glucose slot keeps mg/dL - MINIMED_STATS_GLUC_BASE in one byte: 40..294 mg/dL, clamped.
+#define MINIMED_STATS_GLUC_BASE 39
+//! The time-in-range band, mg/dL: 3.9 to 10.0 mmol/L.
+#define MINIMED_STATS_LOW_MGDL  70
+#define MINIMED_STATS_HIGH_MGDL 180
+
+typedef struct {
+  uint32_t gluc_head; //!< slot index of the newest glucose slot; valid if gluc_have
+  bool gluc_have;
+  uint8_t gluc[MINIMED_STATS_GLUC_SLOTS]; //!< 0 = empty
+  uint32_t ins_head;                      //!< slot index of the newest insulin slot
+  bool ins_have;
+  uint16_t basal[MINIMED_STATS_INS_SLOTS]; //!< 0.01 U per slot, microboluses and manual basal
+  uint16_t bolus[MINIMED_STATS_INS_SLOTS]; //!< 0.01 U per slot
+  float rate_u_per_h;                      //!< manual-mode basal rate carried forward
+  uint32_t rate_ts;                        //!< the time up to which it has been counted
+  uint32_t ins_since;                      //!< insulin is complete from here on; 0 = unknown
+} MinimedStats;
+
+typedef struct {
+  uint16_t glucose_n;   //!< readings in the window
+  uint16_t glucose_cov; //!< percent of the window's 5-minute slots with a reading
+  uint16_t low_x10;     //!< percent x10 of readings below the band
+  uint16_t in_x10;
+  uint16_t high_x10;
+  uint16_t mean_mgdl;
+  uint16_t cv_x10; //!< coefficient of variation, percent x10
+  uint32_t basal_cu; //!< insulin of the window, 0.01 U
+  uint32_t bolus_cu;
+  uint16_t ins_cov; //!< percent of the window the insulin figures cover
+} MinimedStatsSummary;
+
+void minimed_stats_reset(MinimedStats *st);
+
+//! One glucose reading (mg/dL). A reading in the same slot replaces the earlier one.
+void minimed_stats_add_glucose(MinimedStats *st, uint32_t ts, int32_t mgdl);
+
+//! Insulin delivered at `ts`, in units: a bolus, or the algorithm's microbolus (counted as basal).
+void minimed_stats_add_bolus(MinimedStats *st, uint32_t ts, float units);
+void minimed_stats_add_micro(MinimedStats *st, uint32_t ts, float units);
+
+//! The manual-mode basal rate from `ts` on (U/h); 0 when the algorithm delivers basal.
+void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h);
+
+//! Insulin figures are complete from `ts` on (the oldest record the log read covered).
+void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts);
+
+//! The window ending at `now`.
+void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out);

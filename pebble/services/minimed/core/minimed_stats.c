@@ -1,0 +1,186 @@
+/* SPDX-FileCopyrightText: 2026 Pal Marci */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "minimed_stats.h"
+
+#include <math.h>
+#include <string.h>
+
+void minimed_stats_reset(MinimedStats *st) {
+  memset(st, 0, sizeof(*st));
+}
+
+static uint8_t prv_encode(int32_t mgdl) {
+  int32_t v = mgdl - MINIMED_STATS_GLUC_BASE;
+  return (uint8_t)(v < 1 ? 1 : (v > 255 ? 255 : v));
+}
+
+// Advance a ring to `slot`, clearing the slots it passes. Returns false for a slot older than the
+// ring holds. A slot far ahead clears the whole ring.
+static bool prv_advance(uint32_t *head, bool *have, uint32_t slot, uint32_t slots,
+                        void (*clear)(void *, uint32_t), void *ctx) {
+  if (!*have) {
+    *head = slot;
+    *have = true;
+    return true;
+  }
+  if (slot + slots <= *head) {
+    return false;
+  }
+  if (slot > *head) {
+    const uint32_t steps = slot - *head > slots ? slots : slot - *head;
+    for (uint32_t i = 1; i <= steps; i++) {
+      clear(ctx, (*head + i) % slots);
+    }
+    *head = slot;
+  }
+  return true;
+}
+
+static void prv_clear_gluc(void *ctx, uint32_t i) {
+  ((MinimedStats *)ctx)->gluc[i] = 0;
+}
+
+static void prv_clear_ins(void *ctx, uint32_t i) {
+  MinimedStats *st = ctx;
+  st->basal[i] = 0;
+  st->bolus[i] = 0;
+}
+
+void minimed_stats_add_glucose(MinimedStats *st, uint32_t ts, int32_t mgdl) {
+  if (mgdl <= 0) {
+    return;
+  }
+  const uint32_t slot = ts / MINIMED_STATS_GLUC_SECS;
+  if (!prv_advance(&st->gluc_head, &st->gluc_have, slot, MINIMED_STATS_GLUC_SLOTS, prv_clear_gluc,
+                   st)) {
+    return;
+  }
+  st->gluc[slot % MINIMED_STATS_GLUC_SLOTS] = prv_encode(mgdl);
+}
+
+static void prv_add_cu(MinimedStats *st, uint32_t ts, float units, bool basal) {
+  if (units <= 0.0f) {
+    return;
+  }
+  const uint32_t slot = ts / MINIMED_STATS_INS_SECS;
+  if (!prv_advance(&st->ins_head, &st->ins_have, slot, MINIMED_STATS_INS_SLOTS, prv_clear_ins,
+                   st)) {
+    return;
+  }
+  uint16_t *cell = &(basal ? st->basal : st->bolus)[slot % MINIMED_STATS_INS_SLOTS];
+  const uint32_t sum = *cell + (uint32_t)(units * 100.0f + 0.5f);
+  *cell = (uint16_t)(sum > 0xFFFF ? 0xFFFF : sum);
+}
+
+// Count the carried manual rate from rate_ts up to `ts`, a slot at a time.
+static void prv_count_rate(MinimedStats *st, uint32_t ts) {
+  if (st->rate_ts == 0 || ts <= st->rate_ts) {
+    return;
+  }
+  if (st->rate_u_per_h > 0.0f) {
+    uint32_t t = st->rate_ts;
+    // Longer than the window counts the window only.
+    if (ts - t > MINIMED_STATS_WINDOW_SECS) {
+      t = ts - MINIMED_STATS_WINDOW_SECS;
+    }
+    while (t < ts) {
+      const uint32_t slot_end = (t / MINIMED_STATS_INS_SECS + 1) * MINIMED_STATS_INS_SECS;
+      const uint32_t end = slot_end < ts ? slot_end : ts;
+      prv_add_cu(st, t, st->rate_u_per_h * (float)(end - t) / 3600.0f, true);
+      t = end;
+    }
+  }
+  st->rate_ts = ts;
+}
+
+void minimed_stats_add_bolus(MinimedStats *st, uint32_t ts, float units) {
+  prv_add_cu(st, ts, units, false);
+}
+
+void minimed_stats_add_micro(MinimedStats *st, uint32_t ts, float units) {
+  prv_add_cu(st, ts, units, true);
+}
+
+void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h) {
+  prv_count_rate(st, ts);
+  st->rate_u_per_h = u_per_h;
+  if (ts > st->rate_ts) {
+    st->rate_ts = ts;
+  }
+}
+
+void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts) {
+  if (st->ins_since == 0 || ts < st->ins_since) {
+    st->ins_since = ts;
+  }
+}
+
+void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out) {
+  memset(out, 0, sizeof(*out));
+  prv_count_rate(st, now);
+
+  const uint32_t now_slot = now / MINIMED_STATS_GLUC_SECS;
+  uint32_t n = 0, low = 0, high = 0;
+  double sum = 0.0, sumsq = 0.0;
+  if (st->gluc_have) {
+    for (uint32_t k = 0; k < MINIMED_STATS_GLUC_SLOTS; k++) {
+      const uint32_t slot = st->gluc_head >= k ? st->gluc_head - k : 0;
+      if (st->gluc_head < k || slot + MINIMED_STATS_GLUC_SLOTS <= now_slot) {
+        break; // older than the window
+      }
+      if (slot > now_slot) {
+        continue; // a clock step back left a future slot
+      }
+      const uint8_t v = st->gluc[slot % MINIMED_STATS_GLUC_SLOTS];
+      if (v == 0) {
+        continue;
+      }
+      const int32_t mgdl = (int32_t)v + MINIMED_STATS_GLUC_BASE;
+      n++;
+      if (mgdl < MINIMED_STATS_LOW_MGDL) {
+        low++;
+      } else if (mgdl > MINIMED_STATS_HIGH_MGDL) {
+        high++;
+      }
+      sum += mgdl;
+      sumsq += (double)mgdl * mgdl;
+    }
+  }
+  if (n > 0) {
+    const double mean = sum / n;
+    const double var = sumsq / n - mean * mean;
+    const double sd = var > 0.0 ? sqrt(var) : 0.0;
+    out->glucose_n = (uint16_t)n;
+    out->glucose_cov = (uint16_t)(n * 100 / MINIMED_STATS_GLUC_SLOTS);
+    out->low_x10 = (uint16_t)((low * 1000 + n / 2) / n);
+    out->high_x10 = (uint16_t)((high * 1000 + n / 2) / n);
+    out->in_x10 = (uint16_t)(1000 - out->low_x10 - out->high_x10);
+    out->mean_mgdl = (uint16_t)(mean + 0.5);
+    out->cv_x10 = (uint16_t)(mean > 0.0 ? sd / mean * 1000.0 + 0.5 : 0.0);
+  }
+
+  const uint32_t now_ins = now / MINIMED_STATS_INS_SECS;
+  uint32_t basal = 0, bolus = 0;
+  if (st->ins_have) {
+    for (uint32_t k = 0; k < MINIMED_STATS_INS_SLOTS && st->ins_head >= k; k++) {
+      const uint32_t slot = st->ins_head - k;
+      if (slot + MINIMED_STATS_INS_SLOTS <= now_ins) {
+        break;
+      }
+      if (slot > now_ins) {
+        continue;
+      }
+      basal += st->basal[slot % MINIMED_STATS_INS_SLOTS];
+      bolus += st->bolus[slot % MINIMED_STATS_INS_SLOTS];
+    }
+  }
+  out->basal_cu = basal;
+  out->bolus_cu = bolus;
+  if (st->ins_since != 0 && st->ins_since < now) {
+    const uint32_t covered = now - st->ins_since;
+    out->ins_cov = (uint16_t)(covered >= MINIMED_STATS_WINDOW_SECS
+                                  ? 100
+                                  : covered * 100 / MINIMED_STATS_WINDOW_SECS);
+  }
+}
