@@ -16,6 +16,9 @@
 
 #include <comm/bt_lock.h>
 #include <kernel/event_loop.h>
+#ifdef CONFIG_MINIMED_SAKE
+#include "popups/minimed_sake_ui.h"
+#endif
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -289,6 +292,14 @@ unlock:
 //! Runs once per second on the high priority work queue; never block on bt_lock there
 //! (it stalls every other timer in the system) — bounce to KernelMain.
 static void prv_cycle_fn(struct pbl_work *work) {
+#ifdef CONFIG_MINIMED_SAKE
+  // Phone and pump both connected: the connection pool is full, so no advertisement can start and
+  // each cycle would only wake KernelMain to be rejected. Either link dropping refreshes the
+  // scheduler on its own.
+  if (s_is_connected && minimed_sake_pump_connected()) {
+    return;
+  }
+#endif
   launcher_task_add_callback(prv_cycle_kernelmain_cb, nullptr);
 }
 
