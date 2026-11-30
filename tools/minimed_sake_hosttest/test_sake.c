@@ -781,6 +781,16 @@ static void section_sensor_reminder(void) {
             parsed_datetime->tm_mon == 8 && parsed_datetime->tm_mday == 7 &&
             parsed_datetime->tm_hour == 8 && parsed_datetime->tm_min == 5 &&
             parsed_datetime->tm_sec == 10);
+  int32_t zone = 0;
+  check("session start with unknown zone and DST has no pump zone",
+        !minimed_sensor_reminder_parse_session_zone(session_start, sizeof(session_start), &zone));
+  uint8_t with_zone[sizeof(session_start)];
+  memcpy(with_zone, session_start, sizeof(with_zone));
+  with_zone[7] = 8;  // UTC+2
+  with_zone[8] = 4;  // DST +1 h
+  check("session start zone plus DST gives the UTC offset",
+        minimed_sensor_reminder_parse_session_zone(with_zone, sizeof(with_zone), &zone) &&
+            zone == 3 * 3600);
   check("sensor expiration offset parses as minutes", minimed_sensor_reminder_parse_expiration(
                                                         expiration, sizeof(expiration), &duration) &&
                                                         duration == 10200);

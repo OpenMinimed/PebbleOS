@@ -179,6 +179,7 @@ static const struct {
 static void prv_op_complete(void);
 static void prv_request(uint8_t mask);
 static void prv_backfill_maybe_request(void);
+static void prv_pump_clock_request(void);
 static void prv_refill_if_gap(uint32_t prev_ts, uint32_t new_ts);
 static void prv_status_publish_if_done(uint8_t completed_op);
 
@@ -289,6 +290,8 @@ static MinimedHistClock s_backfill_clock;
 // Current Time instead, read at that moment, so the hours before the change still reach the graph.
 static bool s_pump_clock_known;
 static bool s_pump_clock_requested;
+static bool s_pump_clock_failed;  // the clock read failed: anchor on the live reading instead
+static bool s_refill_after_clock; // a refill waits for the clock read
 static int32_t s_pump_clock_offset; // pump secs - watch secs, when s_pump_clock_known
 
 // A short live gap (a couple of missed 5-min CGM cycles) while already connected: re-issue the same
@@ -338,6 +341,19 @@ static uint8_t s_annunc_ids_next;
 static uint16_t s_last_offset;
 static bool s_have_offset;
 static uint32_t s_reading_ts;  // wall-clock time we first saw the current reading
+// The session start on the pump's own wall clock, as the pump reports it, and as UTC. Zero when
+// not read this connection. Time Offset (minutes) counts from it.
+static uint32_t s_session_start_pump;
+static uint32_t s_session_start_utc;
+
+// A live reading older than this on its own session clock reached us late (a calibration or
+// warm-up gap, a reconnect). Younger ones keep the receipt time, so a small clock difference
+// between pump and watch does not move every reading.
+// The history log counts seconds from 2000-01-01, the session start from 1970.
+#define PUMP_EPOCH_UNIX 946684800u
+#define LIST_FORGET_SLACK_SECS (5 * 60)
+#define LATE_READING_SECS (7 * 60)
+#define MAX_READING_AGE_SECS (6 * 60 * 60)
 static int32_t s_reading_mgdl; // its value, for checking the backfill anchor
 
 // Decode an IEEE-11073 SFLOAT (MedFloat16) to an integer, scaled by `scale` before the exponent is
@@ -417,6 +433,27 @@ static void prv_forward_trend(uint8_t flags) {
   minimed_sake_sender_send_trend_arrow(false, TREND_UNKNOWN);
 }
 
+// Watch-clock time of the reading with this Time Offset: the receipt time, unless the session
+// clock says it is clearly older.
+static uint32_t prv_reading_time(uint16_t offset) {
+  const uint32_t now = (uint32_t)pbl_realtime();
+  if (s_session_start_utc == 0) {
+    return now;
+  }
+  const uint32_t sample = s_session_start_utc + (uint32_t)offset * 60u;
+  if (sample >= now || now - sample < LATE_READING_SECS) {
+    return now;
+  }
+  if (now - sample > MAX_READING_AGE_SECS) {
+    PBL_LOG_INFO("minimed: reading offset %u implies age %lu s, using receipt time",
+                 (unsigned)offset, (unsigned long)(now - sample));
+    return now;
+  }
+  PBL_LOG_INFO("minimed: late reading offset %u, age %lu s", (unsigned)offset,
+               (unsigned long)(now - sample));
+  return sample;
+}
+
 static void prv_parse_and_show(void) {
   // Mandatory prefix: size(1) | flags(1) | glucose SFLOAT(2) | time offset(2).
   if (s_rec_len < 6 || s_rec[0] != s_rec_len) {
@@ -474,7 +511,7 @@ static void prv_parse_and_show(void) {
       const uint32_t prev_ts = s_reading_ts;
       s_last_offset = offset;
       s_have_offset = true;
-      s_reading_ts = (uint32_t)pbl_realtime();
+      s_reading_ts = prv_reading_time(offset);
       s_reading_mgdl = below ? SG_FLOOR_MGDL : SG_CEILING_MGDL;
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
@@ -499,7 +536,7 @@ static void prv_parse_and_show(void) {
     s_hist_edge = 0; // a real number: the sensor is back in range
     s_last_offset = offset;
     s_have_offset = true;
-    s_reading_ts = (uint32_t)pbl_realtime();
+    s_reading_ts = prv_reading_time(offset);
     s_reading_mgdl = mgdl;
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
@@ -564,7 +601,7 @@ static void prv_parse_iob(void) {
   if (s_basal_iob_ready) {
     const int32_t basal_mu = minimed_basal_iob_mu(&s_basal_iob, (uint32_t)pbl_realtime());
     const int32_t total_tenths = (iob_mu + basal_mu + 50) / 100;
-    PBL_LOG_INFO("minimed: total IOB %ld mu = pump %ld + basal %ld", (long)(iob_mu + basal_mu),
+    PBL_LOG_DBG("minimed: total IOB %ld mu = pump %ld + basal %ld", (long)(iob_mu + basal_mu),
                  (long)iob_mu, (long)basal_mu);
     snprintf(iob_str, sizeof(iob_str), "%ld.%ld", (long)(total_tenths / 10),
              (long)(total_tenths % 10));
@@ -701,12 +738,34 @@ static void prv_backfill_finish(void) {
   }
   // Pump clock minus watch clock. With a live reading, the newest sample is the reading already
   // shown; without one, the pump clock read for this backfill (see s_pump_clock_offset).
-  const bool by_reading = s_have_offset;
-  const int32_t offset = by_reading ? (int32_t)(newest - s_reading_ts)
-                                    : (s_pump_clock_known ? s_pump_clock_offset : 0);
+  // The clock wins when known: after a calibration or warm-up gap the log's newest sample can be
+  // an old one, and anchoring it on the live reading would drag old values up to now.
+  const bool by_reading = s_have_offset && !s_pump_clock_known;
+  // On the reading, the log sample with the reading's own time anchors it. Without one in the
+  // log (it lags, or a calibration left only older samples) the session clock gives the
+  // reading's pump time: session start plus Time Offset, both on the pump's clock.
+  int32_t reading_pump_secs = -1;
+  bool by_session = false;
+  if (by_reading && s_session_start_pump != 0) {
+    reading_pump_secs =
+        (int32_t)(s_session_start_pump - PUMP_EPOCH_UNIX + (uint32_t)s_last_offset * 60u);
+    bool found = false;
+    for (uint8_t i = 0; i < s_backfill_n; i++) {
+      const int32_t d = (int32_t)s_backfill_secs[i] - reading_pump_secs;
+      if (d >= -90 && d <= 90 && s_backfill_mgdl[i] == s_reading_mgdl) {
+        found = true;
+      }
+    }
+    by_session = !found;
+  }
+  const int32_t offset = by_session ? (int32_t)((uint32_t)reading_pump_secs - s_reading_ts)
+                         : by_reading ? (int32_t)(newest - s_reading_ts)
+                                      : (s_pump_clock_known ? s_pump_clock_offset : 0);
   const bool anchored = by_reading || s_pump_clock_known;
   // The window ends at the anchor: the reading, or the pump's "now".
-  const uint32_t window_end = by_reading ? newest : (uint32_t)((int32_t)pbl_realtime() + offset);
+  const uint32_t window_end = by_session ? (uint32_t)reading_pump_secs
+                              : by_reading ? newest
+                                           : (uint32_t)((int32_t)pbl_realtime() + offset);
 #define BF_TS(secs) ((uint32_t)((int32_t)(secs) - offset))
   const uint32_t window_secs = BACKFILL_WINDOW_MIN * 60u;
 
@@ -738,14 +797,31 @@ static void prv_backfill_finish(void) {
       (unsigned)kept, (unsigned)s_backfill_n, (unsigned)s_backfill_ne, (long)newest_mgdl,
       (long)s_reading_mgdl,
       !by_reading ? (anchored ? "pump-clock" : "NONE")
-                  : (newest_mgdl == s_reading_mgdl ? "match" : "MISMATCH"),
+                  : (by_session ? "session"
+                                : (newest_mgdl == s_reading_mgdl ? "match" : "MISMATCH")),
       (unsigned long)s_annunc_seq);
+  PBL_LOG_INFO("minimed: backfill anchor reading_pump=%ld newest_log=%lu by_session=%d "
+               "clock=%d",
+               (long)reading_pump_secs, (unsigned long)newest, (int)by_session,
+               (int)s_pump_clock_known);
   if (kept > 0) {
     minimed_sake_sender_backfill_graph(ts, mgdl, kept);
   }
 
   // The forecast and basal IOB start over from the log, so nothing is counted twice; the forecast
   // then takes back the reading the watch already had.
+  // Only the span the log read actually covers: older entries cannot be replayed.
+  uint32_t oldest = UINT32_MAX;
+  for (uint8_t i = 0; i < s_backfill_n; i++)
+    oldest = s_backfill_secs[i] < oldest ? s_backfill_secs[i] : oldest;
+  for (uint8_t i = 0; i < s_backfill_ne; i++)
+    oldest = s_backfill_esecs[i] < oldest ? s_backfill_esecs[i] : oldest;
+  if (anchored && oldest != UINT32_MAX && oldest <= window_end) {
+    // Meals and fingersticks seen live were stamped on arrival; the log replays them with their
+    // own times below. Without this a late or lagging one shows twice.
+    const uint32_t from = window_end - oldest > window_secs ? window_end - window_secs : oldest;
+    minimed_sake_sender_forget_entries(BF_TS(from), BF_TS(window_end) + LIST_FORGET_SLACK_SECS);
+  }
   minimed_forecast_backfill_begin();
   minimed_basal_iob_reset(&s_basal_iob);
   for (uint8_t i = 0; i < kept; i++)
@@ -801,29 +877,44 @@ static void prv_refill_if_gap(uint32_t prev_ts, uint32_t new_ts) {
   if (s_last_refill_ts != 0 && new_ts - s_last_refill_ts < REFILL_COOLDOWN_SECS)
     return;
   s_last_refill_ts = new_ts;
-  s_backfill_wanted = true;
   char line[32];
   snprintf(line, sizeof(line), "refill: gap %lu min", (unsigned long)gap_min);
   minimed_sake_log(line);
   PBL_LOG_INFO("minimed: %s, re-reading history", line);
+  if (!s_pump_clock_known && !s_pump_clock_failed && HAVE(MinimedChrCurrentTime)) {
+    s_refill_after_clock = true; // time the samples on the pump clock first
+    prv_pump_clock_request();
+    if (!s_pump_clock_failed) {
+      return;
+    }
+    s_refill_after_clock = false;
+  }
+  s_backfill_wanted = true;
   prv_request(PEND_ANNUNC);
 }
 
 // Queue the backfill read once both of its inputs exist: the log cursor (baseline) and something
 // to anchor sample times on -- a CGM reading, or failing that the pump's clock, read first.
+static void prv_pump_clock_request(void) {
+  if (s_pump_clock_requested || !HAVE(MinimedChrCurrentTime)) {
+    return;
+  }
+  s_pump_clock_requested = true;
+  MinimedGattStatus status;
+  if (!minimed_transport_read(MinimedChrCurrentTime, TagPumpClockRead, &status)) {
+    PBL_LOG_INFO("minimed: pump clock read rc=0x%04x", status.code);
+    s_pump_clock_failed = true;
+  }
+}
+
 static void prv_backfill_maybe_request(void) {
   if (s_backfill_done || !s_annunc_have || !HAVE(MinimedChrIddRacp) ||
       !HAVE(MinimedChrIddHistory)) {
     return;
   }
-  if (!s_have_offset && !s_pump_clock_known) {
-    if (!s_pump_clock_requested && HAVE(MinimedChrCurrentTime)) {
-      s_pump_clock_requested = true;
-      MinimedGattStatus status;
-      if (!minimed_transport_read(MinimedChrCurrentTime, TagPumpClockRead, &status)) {
-        PBL_LOG_INFO("minimed: pump clock read rc=0x%04x", status.code);
-      }
-    }
+  const bool clock_unusable = s_pump_clock_failed || !HAVE(MinimedChrCurrentTime);
+  if (!s_pump_clock_known && !(s_have_offset && clock_unusable)) {
+    prv_pump_clock_request();
     return; // the read's result calls back in here; a later reading also will
   }
   s_backfill_done = true;
@@ -836,13 +927,20 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
   if (!e->status.ok || !minimed_history_parse_current_time(e->data, e->len, &pump_secs)) {
     PBL_LOG_INFO("minimed: pump clock read failed err=0x%04x len=%u", e->status.code,
                  (unsigned)e->len);
-    return; // the backfill waits for a live reading instead
+    s_pump_clock_failed = true;
+    prv_backfill_maybe_request(); // falls back to the live reading, if any
+    return;
   }
   s_pump_clock_offset = (int32_t)(pump_secs - (uint32_t)pbl_realtime());
   s_pump_clock_known = true;
   PBL_LOG_INFO("minimed: pump clock %lu, offset %ld s: backfill anchored on it",
                (unsigned long)pump_secs, (long)s_pump_clock_offset);
   prv_backfill_maybe_request();
+  if (s_refill_after_clock) {
+    s_refill_after_clock = false;
+    s_backfill_wanted = true;
+    prv_request(PEND_ANNUNC);
+  }
 }
 
 // One reassembled history record is complete: advance the cursor, and post a notification for a
@@ -1125,7 +1223,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
       if (!minimed_status_parse_tas(plain, plain_len, &s_tas)) {
         minimed_sake_log("TAS bad resp");
       } else {
-        PBL_LOG_INFO("minimed: tas auto=%d shield=%02x ready=%02x tt=%u", (int)s_tas.has_auto_mode,
+        PBL_LOG_DBG("minimed: tas auto=%d shield=%02x ready=%02x tt=%u", (int)s_tas.has_auto_mode,
                      s_tas.shield, s_tas.readiness, (unsigned)s_tas.temp_target_min);
       }
       prv_status_publish_if_done(PEND_TAS);
@@ -1344,7 +1442,7 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
       snprintf(line, sizeof(line), "st bad len=%u", plain_len);
       minimed_sake_log(line);
     } else {
-      PBL_LOG_INFO("minimed: status t=%02x o=%02x fl=%02x conn=%02x msg=%02x res=%ld mu",
+      PBL_LOG_DBG("minimed: status t=%02x o=%02x fl=%02x conn=%02x msg=%02x res=%ld mu",
                    s_idd_st.therapy, s_idd_st.operational, s_idd_st.flags, s_idd_st.sensor_conn,
                    s_idd_st.sensor_msg, (long)s_idd_st.reservoir_mu);
     }
@@ -1707,7 +1805,17 @@ static void prv_sensor_start_update(const uint8_t *plain, uint16_t len) {
     minimed_sake_log("sensor: bad session start");
     return;
   }
-  const uint32_t session_start = (uint32_t)time_local_to_utc((time_t)local_start);
+  const uint32_t watch_utc = (uint32_t)time_local_to_utc((time_t)local_start);
+  int32_t pump_zone = 0;
+  const bool have_zone = minimed_sensor_reminder_parse_session_zone(plain, len, &pump_zone);
+  const uint32_t session_start = have_zone ? local_start - (uint32_t)pump_zone : watch_utc;
+  s_session_start_pump = local_start;
+  s_session_start_utc = session_start;
+  PBL_LOG_INFO("minimed: session start local=%lu tz=%d dst=%d via=%s utc=%lu watch_utc=%lu "
+               "diff=%ld s",
+               (unsigned long)local_start, (int)(int8_t)plain[7], (int)plain[8],
+               have_zone ? "pump" : "watch", (unsigned long)session_start,
+               (unsigned long)watch_utc, (long)((int32_t)(session_start - watch_utc)));
   s_sensor_session_current = true;
   if (minimed_sensor_reminder_set_session_start(&s_sensor_reminder, session_start)) {
     minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
@@ -2226,6 +2334,8 @@ static void prv_link_up(void) {
   s_backfill_ne = 0;
   s_pump_clock_known = false; // re-read per connection, like everything else here
   s_pump_clock_requested = false;
+  s_pump_clock_failed = false;
+  s_refill_after_clock = false;
   minimed_forecast_unprime(); // primed again by this connection's backfill
   s_basal_iob_ready = false;
   s_hist_edge = 0;
