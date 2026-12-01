@@ -1053,6 +1053,7 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
 static MinimedExport s_export;
 static uint32_t s_export_hi;    // last sequence number of the window being read
 static bool s_export_stale;     // the server's cursor changed during the read: drop its result
+static bool s_export_first_read; // the read in flight asks for the pump's oldest record
 
 static void prv_export_send(void) {
   uint8_t batch[MINIMED_EXPORT_BATCH_MAX];
@@ -1084,6 +1085,14 @@ static void prv_export_cursor(uint32_t seq) {
 }
 
 static void prv_export_read_done(bool ok) {
+  if (s_export_first_read) {
+    // The oldest record's number is in; the window read that follows starts behind it.
+    s_export_first_read = false;
+    minimed_export_first_done(&s_export);
+    s_export_stale = false;
+    prv_export_maybe_request();
+    return;
+  }
   if (!ok || s_export_stale) {
     minimed_export_abort(&s_export);
     s_export_stale = false;
@@ -1114,7 +1123,15 @@ static void prv_export_tick(void) {
 static void prv_annunc_record_done(void) {
 #ifdef CONFIG_MINIMED_EXPORT
   if (s_op == PEND_EXPORT) {
-    minimed_export_add_record(&s_export, s_hist, s_hist_len);
+    if (s_export_first_read) {
+      if (s_hist_len >= 6) {
+        minimed_export_set_first(&s_export, (uint32_t)s_hist[2] | ((uint32_t)s_hist[3] << 8) |
+                                                ((uint32_t)s_hist[4] << 16) |
+                                                ((uint32_t)s_hist[5] << 24));
+      }
+    } else {
+      minimed_export_add_record(&s_export, s_hist, s_hist_len);
+    }
     s_hist_len = 0;
     return;
   }
@@ -1762,6 +1779,21 @@ static void prv_dispatch_timer(void) {
   } else if (s_pending & PEND_EXPORT) {
     s_pending &= ~PEND_EXPORT;
     uint32_t lo, hi;
+    s_export_first_read = minimed_export_want_first(&s_export);
+    if (s_export_first_read) {
+      // The last window was empty: where does the pump's log start? Report first record, by
+      // sequence number (33 66 0f).
+      s_op = PEND_EXPORT;
+      s_hist_len = 0;
+      static const uint8_t first_req[3] = {0x33, 0x66, 0x0F};
+      if (!minimed_transport_write(MinimedChrIddRacp, first_req, sizeof(first_req), TagIddRacpWrite,
+                                  &status)) {
+        prv_log_gatt_err("IDD RACP", status, true);
+        prv_op_complete();
+        prv_export_read_done(false);
+      }
+      return;
+    }
     if (!minimed_export_next_window(&s_export, s_annunc_seq, &lo, &hi)) {
       if (s_pending != 0) {
         minimed_task_timer_start(TimerDispatch, DISPATCH_DELAY_MS);

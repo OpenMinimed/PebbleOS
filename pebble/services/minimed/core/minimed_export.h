@@ -33,6 +33,7 @@ typedef struct {
   uint32_t batch_last; //!< newest sequence number in the batch that waits for its answer
   bool in_flight;     //!< a batch was handed out and has no answer yet
   bool overflow;      //!< a record of the window did not fit; the window is read again from it
+  bool want_first;    //!< a window came back empty: ask the pump where its log starts
   uint8_t count;      //!< records in `body`
   uint16_t body_len;
   uint8_t body[MINIMED_EXPORT_BODY_MAX];
@@ -65,6 +66,17 @@ bool minimed_export_finish_read(MinimedExport *e, uint32_t hi);
 //! the length, or 0 if there is no batch.
 uint16_t minimed_export_encode(const MinimedExport *e, uint32_t pump_secs, uint32_t utc,
                                uint8_t *out, uint16_t cap);
+
+//! True when the pump should be asked for its oldest record (`33 66 0f`) before the next window:
+//! the last window came back empty, so the read position may be far behind the start of the log.
+bool minimed_export_want_first(const MinimedExport *e);
+
+//! The oldest record's sequence number, from that read. The read position jumps to just before it
+//! if it was behind; the number of empty windows to walk is then not the length of the log.
+void minimed_export_set_first(MinimedExport *e, uint32_t seq);
+
+//! The oldest-record read is over, with a record or without one.
+void minimed_export_first_done(MinimedExport *e);
 
 //! The read failed or timed out. The records of the window are dropped and the window is read
 //! again. A batch that waits for its answer stays, and `encode` gives it again, for a phone that
