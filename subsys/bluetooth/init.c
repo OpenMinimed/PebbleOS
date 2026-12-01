@@ -102,9 +102,16 @@ static void prv_sync_cb(void) {
 #endif
 }
 
+#ifdef CONFIG_NIMBLE_HCI_SF32LB
+void pbl_hci_sf32lb_dump_state(void);
+#endif
+
 static void prv_reset_cb(int reason) {
   PBL_LOG_WRN("NimBLE host reset (reason: 0x%04x)", (uint16_t)reason);
 #ifdef CONFIG_BT_HOST_RESET_PANIC
+#ifdef CONFIG_NIMBLE_HCI_SF32LB
+  pbl_hci_sf32lb_dump_state();
+#endif
   // The core dump has the controller's state, and the reboot recovers it.
   pbl_panic("NimBLE host reset 0x%04x", (uint16_t)reason);
 #endif
