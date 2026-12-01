@@ -57,6 +57,9 @@ static uint16_t s_conn = CONN_NONE;
 static uint16_t s_handles[MinimedChrCount]; // value handles of the discovered characteristics
 static uint16_t s_svc_start, s_svc_end;     // the service being walked
 static bool s_by_uuid_delivered[MinimedChrCount];
+// Set when an operation reports the link dead, cleared by the next link change. Until then every
+// operation fails at once, so the MiniMed task stops writing into a link that is going down.
+static volatile bool s_link_dead;
 
 static MinimedGattStatus prv_status(int rc) {
   const uint16_t status = (uint16_t)rc;
@@ -66,7 +69,21 @@ static MinimedGattStatus prv_status(int rc) {
   // host knows the link is gone, and a disconnect event should follow shortly.
   const bool link_dead = status == BLE_HS_ENOTCONN || status == BLE_HS_ETIMEOUT || hci == 0x08 ||
                          hci == 0x13 || hci == 0x16 || hci == 0x22 || hci == 0x3e;
+  if (link_dead) {
+    s_link_dead = true;
+  }
   return (MinimedGattStatus){.ok = rc == 0, .link_dead = link_dead, .code = status};
+}
+
+// True, with the status filled in, if the link is known dead.
+static bool prv_refuse_dead(MinimedGattStatus *status) {
+  if (!s_link_dead) {
+    return false;
+  }
+  if (status) {
+    *status = (MinimedGattStatus){.ok = false, .link_dead = true, .code = BLE_HS_ENOTCONN};
+  }
+  return true;
 }
 
 static void prv_post_simple(MinimedEventType type) {
@@ -206,6 +223,10 @@ static int prv_disc_cgm_svc_cb(uint16_t conn, const struct ble_gatt_error *error
 }
 
 void minimed_transport_discover(void) {
+  if (prv_refuse_dead(NULL)) {
+    prv_discovery_done();
+    return;
+  }
   bt_lock();
   const uint16_t conn = s_conn;
   memset(s_handles, 0, sizeof(s_handles));
@@ -275,6 +296,9 @@ static int prv_read_by_uuid_cb(uint16_t conn, const struct ble_gatt_error *error
 }
 
 bool minimed_transport_read(MinimedChr chr, uint8_t tag, MinimedGattStatus *status) {
+  if (prv_refuse_dead(status)) {
+    return false;
+  }
   bt_lock();
   const uint16_t conn = s_conn;
   const uint16_t handle = chr < MinimedChrCount ? s_handles[chr] : 0;
@@ -305,6 +329,9 @@ static int prv_write_cb(uint16_t conn, const struct ble_gatt_error *error,
 
 static bool prv_write_handle(MinimedChr chr, uint16_t offset, const uint8_t *data, uint16_t len,
                              uint8_t tag, MinimedGattStatus *status) {
+  if (prv_refuse_dead(status)) {
+    return false;
+  }
   bt_lock();
   const uint16_t conn = s_conn;
   const uint16_t handle = chr < MINIMED_CHR_FIRST_BY_UUID ? s_handles[chr] : 0;
@@ -356,6 +383,7 @@ bool minimed_transport_link_alive(uint16_t *mtu) {
 void minimed_transport_nimble_link_up(uint16_t conn_handle) {
   bt_lock();
   s_conn = conn_handle;
+  s_link_dead = false;
   memset(s_handles, 0, sizeof(s_handles));
   bt_unlock();
   prv_post_simple(MinimedEventLinkUp);
@@ -365,6 +393,7 @@ void minimed_transport_nimble_link_down(void) {
   bt_lock();
   const bool was_up = s_conn != CONN_NONE;
   s_conn = CONN_NONE;
+  s_link_dead = false;
   memset(s_handles, 0, sizeof(s_handles));
   bt_unlock();
   if (was_up) {
