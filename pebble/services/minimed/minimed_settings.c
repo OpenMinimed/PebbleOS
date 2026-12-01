@@ -32,6 +32,8 @@ static uint16_t s_sensor_duration;
 static uint8_t s_sensor_notified; // the MINIMED_EXPIRY_* alerts sent
 static const char s_tank_alerts_key[] = "tankAlerts";
 static uint8_t s_tank_alerts;
+static const char s_hypo_treat_key[] = "hypoTreat";
+static uint8_t s_hypo_treat_pct = MINIMED_HYPO_TREAT_DEFAULT;
 
 // Defaults until the user changes them: low-BG pump alerts and the hypo alert, which also rings
 // through Quiet Time (a predicted low should wake you, like a real pump alarm would).
@@ -67,6 +69,10 @@ void minimed_settings_init(void) {
                     sizeof(s_sensor_notified));
   pbl_settings_get(&fd, s_tank_alerts_key, sizeof(s_tank_alerts_key), &s_tank_alerts,
                     sizeof(s_tank_alerts));
+  if (pbl_settings_get(&fd, s_hypo_treat_key, sizeof(s_hypo_treat_key), &v, sizeof(v)) == 0 &&
+      v >= 1 && v <= 100) {
+    s_hypo_treat_pct = v;
+  }
   pbl_settings_close(&fd);
 }
 
@@ -111,6 +117,32 @@ void minimed_settings_set_alerts(uint8_t mask) {
   PBL_LOG_INFO("minimed: settings alerts 0x%02x -> 0x%02x", s_alerts_mask, mask);
   s_alerts_mask = mask;
   launcher_task_add_callback(prv_store_alerts_cb, (void *)(uintptr_t)mask);
+}
+
+uint8_t minimed_settings_get_hypo_treat_pct(void) {
+  return s_hypo_treat_pct;
+}
+
+static void prv_store_hypo_treat_cb(void *data) {
+  const uint8_t v = (uint8_t)(uintptr_t)data;
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: settings persist open fail");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_hypo_treat_key, sizeof(s_hypo_treat_key), &v, sizeof(v)) != 0) {
+    PBL_LOG_WRN("minimed: settings persist set fail");
+  }
+  pbl_settings_close(&fd);
+}
+
+void minimed_settings_set_hypo_treat_pct(uint8_t pct) {
+  if (pct < 1 || pct > 100 || pct == s_hypo_treat_pct) {
+    return;
+  }
+  PBL_LOG_INFO("minimed: settings hypo treat %u -> %u pct", s_hypo_treat_pct, pct);
+  s_hypo_treat_pct = pct;
+  launcher_task_add_callback(prv_store_hypo_treat_cb, (void *)(uintptr_t)pct);
 }
 
 bool minimed_settings_feature_enabled(uint8_t feature) {

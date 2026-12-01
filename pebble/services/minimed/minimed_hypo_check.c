@@ -26,10 +26,10 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 // HYPO_ALERT_TREAT_PCT, then not again until it has dropped below (or left the falling-low regime)
 // AND the cooldown has passed, so a score hovering at the threshold cannot buzz every 5 minutes.
 // The same threshold decides what the watchface gets: the score is sent, and so the TREAT banner
-// shows, only from this level up, so the banner and the popup always come together. 32 is the
-// model's validated cut-off. The popup is switched on and off by its own setting
-// (MINIMED_ALERT_HYPO_MODEL, "Alert" in the MiniMed app's Hypo model menu).
-#define HYPO_ALERT_TREAT_PCT     32
+// shows, only from this level up, so the banner and the popup always come together. It is set in
+// the MiniMed app's Hypo model menu (default 32, the model's validated cut-off). The popup is
+// switched on and off by its own setting (MINIMED_ALERT_HYPO_MODEL, "Alert" in that menu).
+#define HYPO_ALERT_TREAT_PCT     minimed_settings_get_hypo_treat_pct()
 #define HYPO_ALERT_COOLDOWN_SECS (30 * 60)
 static bool s_hypo_alert_armed = true;
 static uint32_t s_hypo_alert_last;
