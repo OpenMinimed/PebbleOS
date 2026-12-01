@@ -6,6 +6,8 @@
 #ifdef CONFIG_MINIMED_SAKE
 
 #include "comm/ble/gap_le_advert.h"
+#include "kernel/event_loop.h"
+#include <pbl/services/evented_timer.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include "pbl/logging/logging.h"
@@ -26,6 +28,10 @@ static char s_joined[SAKE_LOG_LINES * SAKE_LOG_WIDTH + 1];
 static int s_line_count;
 
 static MinimedSakeMode s_mode = MinimedSakeModeNormal;
+static bool s_mode_chosen;      // the user changed the mode: the boot timer leaves it alone
+#if CONFIG_MINIMED_AUTO_DUAL_SECS > 0
+static bool s_auto_dual_armed;  // the boot timer was started (once per boot)
+#endif
 
 // Forecast score for the app's pinned score line. Written by the session (MiniMed task) via
 // minimed_sake_set_pred_score; a torn read at worst mixes the two sets of values, like s_joined.
@@ -137,6 +143,26 @@ void minimed_sake_watchdog_retoggle(void) {
   bt_ctl_reset_bluetooth();
 }
 
+// The watch boots in NORMAL, with a plain phone link, so a firmware sideload is possible if DUAL
+// ever misbehaves. CONFIG_MINIMED_AUTO_DUAL_SECS after the stack first came up it enters DUAL by
+// itself, unless the user already chose a mode in the meantime (leaving NORMAL on purpose, for an
+// update, must stick). The mode toggle runs on KernelMain, like the app's Mode row.
+static void prv_toggle_mode(void);
+
+#if CONFIG_MINIMED_AUTO_DUAL_SECS > 0
+static void prv_auto_dual(void *data) {
+  if (s_mode_chosen || s_mode != MinimedSakeModeNormal) {
+    return;
+  }
+  minimed_sake_log_evt("auto DUAL");
+  prv_toggle_mode();
+}
+
+static void prv_arm_auto_dual(void *data) {
+  evented_timer_register(CONFIG_MINIMED_AUTO_DUAL_SECS * 1000, false, prv_auto_dual, NULL);
+}
+#endif
+
 // Called by bluetooth_ctl.c once the whole Bluetooth stack is up. The advert half of the DUAL
 // re-arm has to happen here, not in minimed_sake_service_init: that one runs inside
 // bt_driver_start, and gap_le_init() -> gap_le_advert_init() runs right after it and resets
@@ -144,6 +170,12 @@ void minimed_sake_watchdog_retoggle(void) {
 // away -- gap_le_advert_schedule frees it outright while the module is deinitialised -- so after a
 // stack restart the pump had no advert at all and could never reconnect.
 void minimed_sake_bt_started(void) {
+#if CONFIG_MINIMED_AUTO_DUAL_SECS > 0
+  if (!s_auto_dual_armed) {
+    s_auto_dual_armed = true;
+    launcher_task_add_callback(prv_arm_auto_dual, NULL);
+  }
+#endif
   if (minimed_sake_get_mode() != MinimedSakeModeDual) {
     return;
   }
@@ -152,7 +184,7 @@ void minimed_sake_bt_started(void) {
   minimed_sake_log_evt("BT up -> re-arm DUAL adv");
 }
 
-void minimed_sake_toggle_mode(void) {
+static void prv_toggle_mode(void) {
   s_mode = (s_mode == MinimedSakeModeNormal) ? MinimedSakeModeDual : MinimedSakeModeNormal;
   if (s_mode == MinimedSakeModeDual) {
     minimed_sake_log_evt("mode -> DUAL");
@@ -177,6 +209,11 @@ void minimed_sake_toggle_mode(void) {
     gap_le_advert_set_allow_advert_while_connected(false);
     bt_ctl_reset_bluetooth();
   }
+}
+
+void minimed_sake_toggle_mode(void) {
+  s_mode_chosen = true;
+  prv_toggle_mode();
 }
 
 #else
