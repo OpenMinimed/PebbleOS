@@ -632,11 +632,15 @@ static void prv_parse_and_show(void) {
       // The pump has no current glucose (per the status read) and this is just the last stored
       // record re-polled: keep the "---" the status publish sent rather than flipping the stale
       // number back on. A genuinely NEW reading (branch above) always shows.
-      minimed_sake_log(line);
+      PBL_LOG_DBG("minimed: %s", line);
       return;
     }
   }
-  minimed_sake_log(line);
+  if (is_new) {
+    minimed_sake_log(line);
+  } else {
+    PBL_LOG_DBG("minimed: %s", line); // a re-polled reading: the sync summary shows liveness
+  }
 
   snprintf(s_last_bg_str, sizeof(s_last_bg_str), "%ld.%ld", (long)(tenths / 10),
            (long)(tenths % 10));
@@ -659,7 +663,7 @@ static void prv_parse_iob(void) {
   }
   // Raw milliunits to the flash log: minute-cadence IOB traces from routine dumps are the data
   // for recovering the pump's decay curve (true-IOB investigation, 2026-08-17).
-  PBL_LOG_INFO("minimed: IOB %ld mu", (long)iob_mu);
+  PBL_LOG_DBG("minimed: IOB %ld mu", (long)iob_mu);
 
   // Round milliunits to 0.1 IU. Integer math (no float printf on the watch). Not in the on-watch
   // log: one line a minute pushed everything else out of it.
@@ -1161,7 +1165,7 @@ static void prv_annunc_record_done(void) {
     // Document unparsed event streams (the sensor-change burst) for #16 research. Skipped during a
     // backfill, which reads hundreds of SG records of its own.
     if (!s_backfill_run) {
-      PBL_LOG_INFO("SAKE: hist type=0x%04x seq=%lu len=%u %02x%02x%02x",
+      PBL_LOG_DBG("SAKE: hist type=0x%04x seq=%lu len=%u %02x%02x%02x",
                    (unsigned)(s_hist[0] | (s_hist[1] << 8)), (unsigned long)a.seq, rec_len,
                    s_hist[2], s_hist[3], s_hist[4]);
     }
@@ -1269,10 +1273,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     // being characterised (Documentation/idd-service.md notes observation contradicting some
     // documented names), and parse is host-tested to round-trip, so this replaces v39's
     // raw-bytes line without losing information.
-    char line[32];
-    snprintf(line, sizeof(line), "0x101 %08x%08x", (unsigned)(flags >> 32), (unsigned)flags);
-    minimed_sake_log(line);
-    PBL_LOG_INFO("minimed: 0x101 push flags=0x%08x%08x (%u plaintext bytes)",
+    PBL_LOG_DBG("minimed: 0x101 push flags=0x%08x%08x (%u plaintext bytes)",
                  (unsigned)(flags >> 32), (unsigned)flags, (unsigned)plain_len);
 
     uint8_t req = 0;
@@ -1677,7 +1678,7 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
       s_stats_reservoir_mu = s_idd_st.reservoir_mu;
       if (!s_stats_reservoir_logged) {
         s_stats_reservoir_logged = true;
-        PBL_LOG_INFO("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
+        PBL_LOG_DBG("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
                      s_idd_st.flags);
       }
     }
@@ -2156,7 +2157,7 @@ static void prv_sensor_start_read_done(const MinimedEvent *e) {
 static void prv_sensorinfo_read(uint8_t step) {
   if (step >= SI_STEP_COUNT) {
     s_sensorinfo_done = true;
-    minimed_sake_log_evt("sensor probe done");
+    PBL_LOG_DBG("minimed: sensor probe done");
     return;
   }
   s_sensorinfo_step = step;
@@ -2224,7 +2225,7 @@ static void prv_sensorinfo_done(const MinimedEvent *e) {
 static void prv_sensorinfo_timer(void) {
   if (s_sensorinfo_done)
     return;
-  minimed_sake_log_evt("sensor probe start");
+  PBL_LOG_DBG("minimed: sensor probe start");
   prv_sensorinfo_read(SI_STEP_RUN_TIME);
 }
 
@@ -2299,7 +2300,7 @@ static void prv_annunc_probe_finish(void) {
   s_annunc_probe_wait = 0;
   s_annunc_probe_done = true;
   minimed_task_timer_stop(TimerAnnuncProbe);
-  minimed_sake_log("annunc probe done");
+  PBL_LOG_DBG("minimed: annunc probe done");
 }
 
 static void prv_annunc_probe_send(uint16_t op) {
@@ -2312,7 +2313,7 @@ static void prv_annunc_probe_send(uint16_t op) {
   MinimedGattStatus status = {0};
   if (!minimed_sake_encrypt(plain, sizeof(plain), enc, &enc_len) ||
       !minimed_transport_write(MinimedChrIddCommandCp, enc, enc_len, TagProbeWrite, &status)) {
-    PBL_LOG_INFO("minimed: annunc probe %s: not sent (rc=0x%04x)", prv_probe_cmd_name(op),
+    PBL_LOG_DBG("minimed: annunc probe %s: not sent (rc=0x%04x)", prv_probe_cmd_name(op),
                  status.code);
     if (op == IDD_CMD_SNOOZE) {
       prv_annunc_probe_send(IDD_CMD_CONFIRM);
@@ -2340,7 +2341,7 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
   uint8_t plain[24];
   uint16_t n = 0;
   if (!minimed_sake_decrypt(data, len, plain, sizeof(plain), &n)) {
-    PBL_LOG_INFO("minimed: annunc probe: undecryptable command response (%u bytes)", (unsigned)len);
+    PBL_LOG_DBG("minimed: annunc probe: undecryptable command response (%u bytes)", (unsigned)len);
     return;
   }
   size_t off =
@@ -2354,7 +2355,7 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
     const uint16_t req = (uint16_t)(plain[2] | (plain[3] << 8));
     if (req != s_annunc_probe_wait)
       return;
-    PBL_LOG_INFO("minimed: annunc probe %s -> 0x%02x %s", prv_probe_cmd_name(req), plain[4],
+    PBL_LOG_DBG("minimed: annunc probe %s -> 0x%02x %s", prv_probe_cmd_name(req), plain[4],
                  prv_idd_response_name(plain[4]));
     char line[40];
     snprintf(line, sizeof(line), "%s -> 0x%02x", prv_probe_cmd_name(req), plain[4]);
@@ -2364,14 +2365,14 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
              (op == IDD_CMD_CONFIRM_RESPONSE && s_annunc_probe_wait == IDD_CMD_CONFIRM)) {
     // A success response for an ID that should not exist: note it, and still wait for the
     // Response Code indication that ends the command.
-    PBL_LOG_INFO("minimed: annunc probe %s: success response (opcode implemented)",
+    PBL_LOG_DBG("minimed: annunc probe %s: success response (opcode implemented)",
                  prv_probe_cmd_name(s_annunc_probe_wait));
   }
 }
 
 static void prv_annunc_probe_timer(void) {
   if (s_annunc_probe_wait != 0) {
-    PBL_LOG_INFO("minimed: annunc probe %s: no response in %u s",
+    PBL_LOG_DBG("minimed: annunc probe %s: no response in %u s",
                  prv_probe_cmd_name(s_annunc_probe_wait), ANNUNC_PROBE_TIMEOUT_SECS);
     prv_annunc_probe_next();
     return;
@@ -2379,14 +2380,14 @@ static void prv_annunc_probe_timer(void) {
   if (s_annunc_probe_done)
     return;
   if (!HAVE(MinimedChrIddCommandCp) || !HAVE(MinimedChrIddCommandData)) {
-    PBL_LOG_INFO("minimed: annunc probe: no IDD Command CP/Data characteristic");
+    PBL_LOG_DBG("minimed: annunc probe: no IDD Command CP/Data characteristic");
     s_annunc_probe_done = true;
     return;
   }
-  minimed_sake_log("annunc probe start");
+  PBL_LOG_DBG("minimed: annunc probe start");
   MinimedGattStatus status;
   if (!minimed_transport_subscribe(MinimedChrIddCommandData, false, TagProbeSubData, &status)) {
-    PBL_LOG_INFO("minimed: annunc probe: command data sub rc=0x%04x", status.code);
+    PBL_LOG_DBG("minimed: annunc probe: command data sub rc=0x%04x", status.code);
     s_annunc_probe_done = true;
   }
 }
@@ -2397,13 +2398,13 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
     case TagProbeSubData:
       if (!e->status.ok ||
           !minimed_transport_subscribe(MinimedChrIddCommandCp, true, TagProbeSubCp, &status)) {
-        PBL_LOG_INFO("minimed: annunc probe: subscribe failed err=0x%04x", e->status.code);
+        PBL_LOG_DBG("minimed: annunc probe: subscribe failed err=0x%04x", e->status.code);
         s_annunc_probe_done = true;
       }
       return;
     case TagProbeSubCp:
       if (!e->status.ok) {
-        PBL_LOG_INFO("minimed: annunc probe: command CP sub err=0x%04x", e->status.code);
+        PBL_LOG_DBG("minimed: annunc probe: command CP sub err=0x%04x", e->status.code);
         s_annunc_probe_done = true;
         return;
       }
@@ -2418,7 +2419,7 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
       if (e->status.ok && minimed_sake_decrypt(e->data, e->len, plain, sizeof(plain), &n) &&
           n >= 6) {
         // Flags(1) | instance ID(2) | type(2, low 12 bits) | status(1): IDD Annunciation Status.
-        PBL_LOG_INFO("minimed: annunc status flags=%02x id=%u type=0x%03x status=0x%02x", plain[0],
+        PBL_LOG_DBG("minimed: annunc status flags=%02x id=%u type=0x%03x status=0x%02x", plain[0],
                      (unsigned)(plain[1] | (plain[2] << 8)),
                      (unsigned)((plain[3] | (plain[4] << 8)) & 0x0fff), plain[5]);
       } else {
@@ -2430,7 +2431,7 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
     }
     case TagProbeWrite:
       if (!e->status.ok && s_annunc_probe_wait != 0) {
-        PBL_LOG_INFO("minimed: annunc probe %s: write err=0x%04x",
+        PBL_LOG_DBG("minimed: annunc probe %s: write err=0x%04x",
                      prv_probe_cmd_name(s_annunc_probe_wait), e->status.code);
         prv_annunc_probe_next();
       }
@@ -2461,10 +2462,12 @@ static void prv_start_polling(void) {
   if (HAVE(MinimedChrIddStatusChanged)) {
     MinimedGattStatus status;
     minimed_transport_subscribe(MinimedChrIddStatusChanged, true, TagNone, &status);
-    char line[32];
-    snprintf(line, sizeof(line), "0x101 sub rc=%d", (int)status.code);
-    minimed_sake_log(line);
-    PBL_LOG_INFO("minimed: subscribed IDD Status Changed (0x101): rc=%d", (int)status.code);
+    if (status.code != 0) {
+      char line[32];
+      snprintf(line, sizeof(line), "0x101 sub rc=%d", (int)status.code);
+      minimed_sake_log(line);
+    }
+    PBL_LOG_DBG("minimed: subscribed IDD Status Changed (0x101): rc=%d", (int)status.code);
   } else {
     PBL_LOG_INFO("minimed: no IDD Status Changed (0x101) characteristic found");
   }
@@ -2526,7 +2529,7 @@ static void prv_setup_done(const MinimedEvent *e) {
       }
       snprintf(line, sizeof(line), "CGM feat %u:%02x %02x", e->len, e->len > 0 ? e->data[0] : 0,
                e->len > 1 ? e->data[1] : 0);
-      minimed_sake_log(line);
+      PBL_LOG_DBG("minimed: %s", line);
       if (!HAVE(MinimedChrCgmMeasurement) || !HAVE(MinimedChrCgmRacp)) {
         minimed_sake_log("missing meas/RACP chr");
         return;
@@ -2596,7 +2599,7 @@ static void prv_discovered(void) {
   snprintf(line, sizeof(line), "chrs: m=%d f=%d r=%d ss=%d i=%d", HAVE(MinimedChrCgmMeasurement),
            HAVE(MinimedChrCgmFeature), HAVE(MinimedChrCgmRacp), HAVE(MinimedChrCgmSessionStart),
            HAVE(MinimedChrIddSrcp));
-  minimed_sake_log(line);
+  PBL_LOG_DBG("minimed: %s", line);
   if (!HAVE(MinimedChrCgmFeature)) {
     minimed_sake_log("no CGM feature chr!");
     return;
