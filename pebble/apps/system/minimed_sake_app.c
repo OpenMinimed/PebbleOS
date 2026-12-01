@@ -65,7 +65,7 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 12
+#define STATS_ROWS 13
 
 typedef struct {
   Window window;
@@ -213,6 +213,19 @@ static void prv_stats_duration(char *buf, size_t size, int32_t min) {
   }
 }
 
+// Seconds as "42 s ago", "5 min ago" or "2h 05m ago"; "none yet" before the first answer.
+static void prv_stats_age(char *buf, size_t size, uint32_t s) {
+  if (s == MINIMED_STATS_UNKNOWN_AGE) {
+    snprintf(buf, size, "none yet");
+  } else if (s < 60) {
+    snprintf(buf, size, "%lu s ago", (unsigned long)s);
+  } else if (s < 3600) {
+    snprintf(buf, size, "%lu min ago", (unsigned long)(s / 60));
+  } else {
+    snprintf(buf, size, "%luh %02lum ago", (unsigned long)(s / 3600), (unsigned long)(s % 3600 / 60));
+  }
+}
+
 static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
   if (pct == MINIMED_STATS_UNKNOWN_PCT) {
     snprintf(buf, size, "-");
@@ -227,70 +240,72 @@ static void prv_stats_refresh(StatsWindow *w) {
   const MinimedStatsSummary *d = &v.day;
   char buf[20];
 
+  prv_stats_age(buf, sizeof(buf), v.server_sync_age_s);
+  prv_stats_row(w, 0, "Last server sync", "%s", buf);
   if (d->glucose_n == 0) {
-    prv_stats_row(w, 0, "Time in range", "no data");
-    prv_stats_row(w, 1, "Average", "no data");
-    prv_stats_row(w, 2, "CV", "no data");
+    prv_stats_row(w, 4, "Time in range", "no data");
+    prv_stats_row(w, 5, "Average", "no data");
+    prv_stats_row(w, 6, "CV", "no data");
   } else {
     // mmol/L to one decimal, with the pump's own constant (see the session's CGM display).
     const int32_t tenths = ((int32_t)d->mean_mgdl * 100000 + 90091) / 180182;
     const unsigned under = (unsigned)((d->low_x10 + 5) / 10);
     const unsigned over = (unsigned)((d->high_x10 + 5) / 10);
     // One row, three lines: prv_stats_draw_row gives it the room.
-    prv_stats_row(w, 0, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
+    prv_stats_row(w, 4, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
                   under + over > 100 ? 0 : 100 - under - over, under, over);
-    prv_stats_row(w, 1, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
-    prv_stats_row(w, 2, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
+    prv_stats_row(w, 5, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
+    prv_stats_row(w, 6, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
   }
   prv_stats_pct(buf, sizeof(buf), v.gst_batt_pct);
-  prv_stats_row(w, 3, "Sensor battery", "%s", buf);
+  prv_stats_row(w, 7, "Sensor battery", "%s", buf);
   prv_stats_pct(buf, sizeof(buf), v.pump_batt_pct);
-  prv_stats_row(w, 4, "Pump battery", "%s", buf);
+  prv_stats_row(w, 8, "Pump battery", "%s", buf);
   if (v.sensor_left_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 5, "Sensor left", "-");
+    prv_stats_row(w, 2, "Sensor left", "-");
   } else {
     prv_stats_duration(buf, sizeof(buf), v.sensor_left_min);
-    prv_stats_row(w, 5, "Sensor left", "%s", buf);
+    prv_stats_row(w, 2, "Sensor left", "%s", buf);
   }
   if (v.set_age_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 6, "Set running", "-");
+    prv_stats_row(w, 3, "Set running", "-");
   } else {
     prv_stats_duration(buf, sizeof(buf), v.set_age_min);
-    prv_stats_row(w, 6, "Set running", "%s", buf);
+    prv_stats_row(w, 3, "Set running", "%s", buf);
   }
   const uint32_t total_cu = d->basal_cu + d->bolus_cu;
   if (d->ins_cov == 0) {
-    prv_stats_row(w, 7, "Basal 24h", "no data");
-    prv_stats_row(w, 8, "Bolus 24h", "no data");
+    prv_stats_row(w, 9, "Basal 24h", "no data");
+    prv_stats_row(w, 10, "Bolus 24h", "no data");
   } else {
     const unsigned long basal_pct =
         total_cu ? (d->basal_cu * 100 + total_cu / 2) / total_cu : 0;
-    prv_stats_row(w, 7, "Basal 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->basal_cu / 100),
+    prv_stats_row(w, 9, "Basal 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->basal_cu / 100),
                   (unsigned long)(d->basal_cu % 100), basal_pct);
-    prv_stats_row(w, 8, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
+    prv_stats_row(w, 10, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
   if (d->ins_cov < 25) {
-    prv_stats_row(w, 9, "Carbs last 24h", "no data");
+    prv_stats_row(w, 11, "Carbs last 24h", "no data");
   } else {
     // Scaled up while less than a day of history is loaded.
-    prv_stats_row(w, 9, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
+    prv_stats_row(w, 11, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
                   (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
   }
   if (d->carbs_days == 0) {
-    prv_stats_row(w, 10, "Carbs average per day", "no data");
+    prv_stats_row(w, 12, "Carbs average per day", "no data");
   } else {
-    prv_stats_row(w, 10, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+    prv_stats_row(w, 12, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
                   (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 11, "Tank left", "-");
+    prv_stats_row(w, 1, "Tank left", "-");
   } else if (v.tank_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 11, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 1, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100));
   } else {
     prv_stats_duration(buf, sizeof(buf), v.tank_min);
-    prv_stats_row(w, 11, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 1, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100), d->ins_cov < 100 ? "~" : "", buf);
   }
   menu_layer_reload_data(&w->menu);
@@ -302,7 +317,7 @@ static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *cont
 
 // The time-in-range row has three value lines, which the basic cell cannot draw: title and lines
 // are drawn here, and the row is taller.
-#define STATS_TIR_ROW   0
+#define STATS_TIR_ROW   4
 #define STATS_TIR_LINES 3
 
 static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
