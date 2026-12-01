@@ -322,7 +322,7 @@ static void prv_push_bg_cb(void *unused) {
   // watchface's app-inbox when the watchface is busy or not foreground.
   const uint32_t now = (uint32_t)pbl_uptime_ticks();
   if (s_last_push_ticks != 0 && (now - s_last_push_ticks) < PUSH_COALESCE_MS) {
-    PBL_LOG_INFO("wf push: dropped, within coalesce window");
+    PBL_LOG_DBG("wf push: dropped, within coalesce window");
     return;
   }
   s_last_push_ticks = now;
@@ -357,7 +357,7 @@ static void prv_push_bg_cb(void *unused) {
   } else {
     const Uuid *fg = prv_claimed_uuid();
     if (uuid_equal(fg, &s_no_claim_uuid)) {
-      PBL_LOG_INFO("wf push: dropped, foreground is not a glucose watchface");
+      PBL_LOG_DBG("wf push: dropped, foreground is not a glucose watchface");
       return; // not a watchface, or one we already know isn't ours
     }
     target = *fg;
@@ -473,7 +473,7 @@ static void prv_push_bg_cb(void *unused) {
     n++;
   }
   if (n == 0) {
-    PBL_LOG_INFO("wf push: dropped, nothing to send");
+    PBL_LOG_DBG("wf push: dropped, nothing to send");
     return; // a watchface that announced nothing we can currently supply
   }
   if (res != DICT_OK) {
@@ -496,7 +496,7 @@ static void prv_ack_and_resend_cb(void *ctx) {
     .header = {.command = CMD_ACK, .transaction_id = (uint8_t)(uintptr_t)ctx},
   };
   prv_inject(sizeof(*ack));
-  minimed_sake_log_evt("wf ready ping");
+  PBL_LOG_DBG("minimed: wf ready ping");
   s_last_push_ticks = 0; // a resend request: do not let the coalesce swallow it
   s_bg_dirty = true;     // and send the graph again with the rest
   prv_push_bg_cb(NULL);

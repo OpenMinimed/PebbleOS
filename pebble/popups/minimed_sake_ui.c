@@ -103,6 +103,11 @@ void minimed_sake_log(const char *msg) {
 // on every reconnect, so a night of dropouts is a night of buzzing -- and these are raw vibes_*
 // calls that ignore Quiet Time. The on-watch log is the debugging channel.
 void minimed_sake_report(MinimedSakeStage stage) {
+  // Subscribed and the pump's first write are steps of every handshake: flash at debug level only.
+  if (stage == MinimedSakeStageSubscribed || stage == MinimedSakeStageWrote) {
+    PBL_LOG_DBG("minimed: %s", prv_stage_text(stage));
+    return;
+  }
   minimed_sake_log_evt(prv_stage_text(stage));
 }
 
