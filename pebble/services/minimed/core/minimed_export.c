@@ -33,6 +33,7 @@ void minimed_export_init(MinimedExport *e) {
 void minimed_export_set_cursor(MinimedExport *e, uint32_t server_last_seq) {
   const bool covers = e->in_flight && server_last_seq >= e->batch_last;
   e->have_cursor = true;
+  e->server_seq = server_last_seq;
   e->want_first = false;
   if (covers && server_last_seq < e->read_to) {
     // The batch is stored. Windows after it were not read yet, so read_to stays where it is.
@@ -117,4 +118,32 @@ void minimed_export_abort(MinimedExport *e) {
   if (!e->in_flight) {
     prv_drop_batch(e);
   }
+}
+
+void minimed_export_tick(MinimedExport *e, uint32_t newest) {
+  if (!e->have_cursor || newest == 0 || e->server_seq >= newest) {
+    e->stall_ticks = 0;
+  } else if (e->server_seq == e->tick_seq) {
+    if (e->stall_ticks < UINT8_MAX) {
+      e->stall_ticks++;
+    }
+  } else {
+    e->stall_ticks = 0;
+  }
+  e->tick_seq = e->server_seq;
+}
+
+uint8_t minimed_export_state(MinimedExport *e, uint32_t newest, uint32_t now) {
+  if (!e->have_cursor || newest == 0 || e->server_seq >= newest) {
+    e->lag_since = 0;
+    return MINIMED_EXPORT_STATE_SYNCED;
+  }
+  if (e->lag_since == 0 || now < e->lag_since) {
+    e->lag_since = now != 0 ? now : 1;
+  }
+  if (e->stall_ticks >= MINIMED_EXPORT_STALL_TICKS) {
+    return MINIMED_EXPORT_STATE_ERROR;
+  }
+  return now - e->lag_since >= MINIMED_EXPORT_SYNCING_GRACE_SECS ? MINIMED_EXPORT_STATE_SYNCING
+                                                                  : MINIMED_EXPORT_STATE_SYNCED;
 }

@@ -1076,6 +1076,56 @@ static void section_export(void) {
   check("export: no records are taken while a batch waits",
         !minimed_export_add_record(&e, rec, export_record(rec, 2002, 0)));
 
+  // The state the watchface shows.
+  {
+    MinimedExport st;
+    minimed_export_init(&st);
+    const uint32_t t0 = 1000000;
+    check("export state: no cursor yet is synced",
+          minimed_export_state(&st, 500, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    minimed_export_set_cursor(&st, 500);
+    check("export state: the server has the pump's newest record",
+          minimed_export_state(&st, 500, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: an unknown pump head is synced",
+          minimed_export_state(&st, 0, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a record that is just missing is not shown yet",
+          minimed_export_state(&st, 510, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: still within the grace period",
+          minimed_export_state(&st, 510, t0 + MINIMED_EXPORT_SYNCING_GRACE_SECS - 1) ==
+              MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: missing past the grace period is syncing",
+          minimed_export_state(&st, 510, t0 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+              MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 510);
+    check("export state: the answer arrives in time and the state is synced",
+          minimed_export_state(&st, 510, t0 + 30) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a new record starts the grace period again",
+          minimed_export_state(&st, 511, t0 + 31) == MINIMED_EXPORT_STATE_SYNCED &&
+              minimed_export_state(&st, 511, t0 + 31 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+                  MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_tick(&st, 511);
+    minimed_export_tick(&st, 511);
+    check("export state: still syncing before the stall limit",
+          minimed_export_state(&st, 511, t0 + 100) == MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 505);
+    minimed_export_tick(&st, 511);
+    check("export state: an answer that moved restarts the count", st.stall_ticks == 0);
+    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS; i++) {
+      minimed_export_tick(&st, 511);
+    }
+    check("export state: no progress for the stall limit is an error",
+          minimed_export_state(&st, 511, t0 + 400) == MINIMED_EXPORT_STATE_ERROR);
+    minimed_export_set_cursor(&st, 511);
+    check("export state: the server catches up and the error clears",
+          minimed_export_state(&st, 511, t0 + 401) == MINIMED_EXPORT_STATE_SYNCED);
+    minimed_export_tick(&st, 511);
+    check("export state: nothing missing keeps the count at zero", st.stall_ticks == 0);
+    minimed_export_set_cursor(&st, 500);
+    minimed_export_state(&st, 520, t0 + 500);
+    check("export state: a clock that went back restarts the grace period",
+          minimed_export_state(&st, 520, t0 + 100) == MINIMED_EXPORT_STATE_SYNCED);
+  }
+
   // An empty server (cursor 0) and a pump log that starts far up: one empty window, then a jump.
   minimed_export_set_cursor(&e, 0);
   check("export: no jump asked before a window came back empty", !minimed_export_want_first(&e));

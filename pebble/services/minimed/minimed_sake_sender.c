@@ -104,6 +104,7 @@ static uint8_t s_trend_arrow; // one of the TREND_* constants; only meaningful i
 static bool s_hypo_valid;     // false = not in the falling-low regime the hypo model was fit for
 static uint8_t s_hypo_pct;    // treat-or-wait score, 0-100; only meaningful if s_hypo_valid
 static uint8_t s_hypo_p_low;  // P(nadir < 70), 0-100; the watchface's displayed confidence number
+static uint8_t s_export_state; // EXPORT_STATE_*, for the watchface's sync icon
 
 // Every meal still inside the graph window, not just the newest -- KEY_MEAL_LIST. Kept sorted
 // oldest-first by timestamp so eviction (dropping the globally oldest once full) and picking the
@@ -441,6 +442,11 @@ static void prv_push_bg_cb(void *unused) {
   }
   if (have_bg && s_pred_valid && (caps & CAP_PREDICTION)) {
     res |= dict_write_uint16(&iter, KEY_PREDICTED_BG, s_pred_mgdl);
+    n++;
+  }
+  // Like the link state, a real value from boot: not gated on have_bg.
+  if (caps & CAP_HISTORY_EXPORT) {
+    res |= dict_write_uint8(&iter, KEY_EXPORT_STATE, s_export_state);
     n++;
   }
   if (have_bg && s_hypo_valid && (caps & CAP_HYPO)) {
@@ -908,6 +914,15 @@ void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_
   s_hypo_valid = valid;
   s_hypo_pct = pct;
   s_hypo_p_low = p_low;
+  s_dirty = true;
+}
+
+void minimed_sake_sender_send_export_state(uint8_t state) {
+  // Same lock-free discipline as the other setters.
+  if (s_export_state == state) {
+    return;
+  }
+  s_export_state = state;
   s_dirty = true;
 }
 

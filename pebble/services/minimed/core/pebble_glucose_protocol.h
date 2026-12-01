@@ -63,6 +63,14 @@
                                // server has stored. Sent with the announcement keys, after every
                                // answer of the server and when the watchface starts. The sender
                                // then reads the pump's log after it. Needs CAP_HISTORY_EXPORT.
+#define KEY_EXPORT_STATE 1011  // uint8 (sender -> watchface), EXPORT_STATE_* below: how the history
+                               // export stands, for a sync icon. Sent with the state keys, only to a
+                               // watchface that announces CAP_HISTORY_EXPORT.
+
+// Values of KEY_EXPORT_STATE.
+#define EXPORT_STATE_SYNCED 0  // the server has every record of the pump: show nothing
+#define EXPORT_STATE_SYNCING 1 // records are on their way
+#define EXPORT_STATE_ERROR 2   // the server lacks records and has taken none for a few minutes
 
 // Values of KEY_PUMP_LINK_STATE. A link that is up but has not finished the pump's handshake
 // delivers no data yet, so it should not look like a working connection.

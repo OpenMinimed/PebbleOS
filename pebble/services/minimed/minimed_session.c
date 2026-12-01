@@ -1063,6 +1063,14 @@ static uint32_t s_export_srv_prev; // the same at the previous summary
 static uint8_t s_export_summary_ticks;
 static uint8_t s_export_nocursor_count;
 
+// The export's state for the watchface's sync icon. Cheap, and the sender sends only a change, so
+// it is called wherever the pump's head or the server's cursor can have moved, and once a minute
+// (the grace period for a slow link is only noticed at the next call).
+static void prv_export_state_publish(void) {
+  minimed_sake_sender_send_export_state(
+      minimed_export_state(&s_export, s_annunc_have ? s_annunc_seq : 0, (uint32_t)pbl_realtime()));
+}
+
 static void prv_export_send(void) {
   uint8_t batch[MINIMED_EXPORT_BATCH_MAX];
   const uint32_t utc = (uint32_t)pbl_realtime();
@@ -1077,6 +1085,7 @@ static void prv_export_send(void) {
 // Ask for the next window if the pump has records the server does not. Called when something
 // that can change that happens; a failed read is tried again from the minute tick.
 static void prv_export_maybe_request(void) {
+  prv_export_state_publish();
   if (!s_link_up || !s_annunc_have || !HAVE(MinimedChrIddRacp) || !HAVE(MinimedChrIddHistory) ||
       !s_export.have_cursor || s_export.in_flight || s_export.read_to >= s_annunc_seq ||
       (s_pending & PEND_EXPORT) || s_op == PEND_EXPORT) {
@@ -1158,6 +1167,8 @@ static void prv_export_summary(void) {
 
 // Once a minute: a batch the watchface did not take goes out again, and a failed read is retried.
 static void prv_export_tick(void) {
+  minimed_export_tick(&s_export, s_annunc_have ? s_annunc_seq : 0);
+  prv_export_state_publish();
   if (s_export.in_flight) {
     prv_export_send();
   } else {
@@ -2704,6 +2715,7 @@ static void prv_link_up(void) {
   s_op = 0;
 #ifdef CONFIG_MINIMED_EXPORT
   s_export_stale = false;
+  prv_export_state_publish(); // the pump's head is unknown again
 #endif
   s_reset_flags = 0;
   s_push_mode = false; // a reconnect re-subscribes and must re-prove push
