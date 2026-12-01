@@ -1436,6 +1436,33 @@ static void section_announce(void) {
           minimed_glucose_parse_announce(g_dict, g_dict_len, &a));
   }
 
+  // The history server's answer rides on the announcement keys.
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 740793, 4);
+  check("export cursor is read",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && a.has_export_cursor &&
+            a.export_cursor == 740793 && (a.caps & CAP_HISTORY_EXPORT));
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 5, 4);
+  check("export cursor without the capability is ignored",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && !a.has_export_cursor);
+  dict_begin(2);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  check("an announcement without cursor has none",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && !a.has_export_cursor &&
+            a.export_cursor == 0);
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 1, 3);
+  check("a cursor of a bad width is not an announcement",
+        !minimed_glucose_parse_announce(g_dict, g_dict_len, &a));
+
   // Narrower encodings of the same number are the same number.
   dict_begin(2);
   dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
