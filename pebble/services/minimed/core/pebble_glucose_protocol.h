@@ -61,6 +61,15 @@
                                  // KEY_PUMP_CONNECTED, which stays 1 from PUMP_LINK_UP on.
 #define KEY_BG_ENTRY_LIST 1008 // blob: fingerstick BGs entered on the pump, inside the graph window.
                                // [count u8][(timestamp u32 LE)(mg/dL u16 LE)] x count, oldest first
+#define KEY_EXPORT_BATCH 1009  // blob (sender -> watchface): raw pump history records for the
+                               // history server. [version u8 = 1][count u8][pump clock u32 LE,
+                               // seconds since 2000-01-01, 0 if unknown][UTC u32 LE]
+                               // then count x [length u8][record], records in sequence order.
+                               // The watchface hands it to the phone side unchanged.
+#define KEY_EXPORT_CURSOR 1010 // uint32 (watchface -> sender): the newest sequence number the
+                               // server has stored. Sent with the announcement keys, after every
+                               // answer of the server and when the watchface starts. The sender
+                               // then reads the pump's log after it. Needs CAP_HISTORY_EXPORT.
 
 // Values of KEY_PUMP_LINK_STATE. A link that is up but has not finished the pump's handshake
 // delivers no data yet, so it should not look like a working connection.
@@ -99,6 +108,7 @@
 #define CAP_MEAL_LIST 0x80000  // watchface understands KEY_MEAL_LIST (else only the latest meal)
 #define CAP_PUMP_LINK_STATE 0x100000 // watchface understands KEY_PUMP_LINK_STATE
 #define CAP_BG_ENTRIES 0x200000      // watchface understands KEY_BG_ENTRY_LIST
+#define CAP_HISTORY_EXPORT 0x400000  // watchface forwards KEY_EXPORT_BATCH and sends KEY_EXPORT_CURSOR
 
 // Trend arrow indices
 #define TREND_UNKNOWN 0
