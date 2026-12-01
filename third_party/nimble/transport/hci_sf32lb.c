@@ -101,6 +101,8 @@ static struct hci_h4_sm s_hci_h4sm;
 static bool s_busy;
 // Data from the LCPU yet to read; it may sleep once there is none, so its RAM stays untouched
 static volatile uint32_t s_rx_pending;
+// Doorbell counters and times (ms uptime), read by pbl_hci_sf32lb_dump_state() after a failure
+static volatile uint32_t s_tx_kicks, s_tx_dones, s_rx_kicks, s_last_tx_ms, s_last_rx_ms;
 
 static inline volatile struct ring *prv_tx(void) {
   return (volatile struct ring *)pbl_rproc_sf32lb_get_ipc_mem(BT_CONTROLLER)->base;
@@ -232,10 +234,13 @@ static void prv_mbox_rx(const struct pbl_mbox_client *cl, const void *msg) {
   volatile struct ring *rx = prv_rx();
 
   s_rx_pending = prv_ring_used(rx->rd_idx, rx->wr_idx, (uint32_t)rx->size);
+  s_rx_kicks++;
+  s_last_rx_ms = (uint32_t)pbl_uptime_ms();
   pbl_sem_give(&s_hci_data_ready);
 }
 
 static void prv_mbox_tx_done(const struct pbl_mbox_client *cl, const void *msg, int ret) {
+  s_tx_dones++;
   pbl_irq_lock();
   if (prv_ring_empty(prv_tx())) {
     prv_set_busy(false);
@@ -250,6 +255,22 @@ static const struct pbl_mbox_client s_mbox_cl = {
   .rx_callback = prv_mbox_rx,
   .tx_done = prv_mbox_tx_done,
 };
+
+void pbl_hci_sf32lb_dump_state(void) {
+  volatile struct ring *tx = prv_tx();
+  volatile struct ring *rx = prv_rx();
+  const uint32_t now = (uint32_t)pbl_uptime_ms();
+
+  PBL_LOG_ERR("hci: lcpu_up %d busy %d rx_pending %lu",
+              atomic_load_explicit(&s_lcpu_up, memory_order_acquire), s_busy,
+              (unsigned long)s_rx_pending);
+  PBL_LOG_ERR("hci: tx rd %08lx wr %08lx, rx rd %08lx wr %08lx", (unsigned long)tx->rd_idx,
+              (unsigned long)tx->wr_idx, (unsigned long)rx->rd_idx, (unsigned long)rx->wr_idx);
+  PBL_LOG_ERR("hci: tx kicks %lu done %lu, rx kicks %lu", (unsigned long)s_tx_kicks,
+              (unsigned long)s_tx_dones, (unsigned long)s_rx_kicks);
+  PBL_LOG_ERR("hci: last tx %lu ms ago, last rx %lu ms ago", (unsigned long)(now - s_last_tx_ms),
+              (unsigned long)(now - s_last_rx_ms));
+}
 
 // Nothing of a packet is written until all of it fits: one that times out half written would
 // leave the controller out of frame for good.
@@ -292,6 +313,8 @@ static void prv_tx_end(void) {
   prv_set_busy(true);
   pbl_irq_unlock();
 
+  s_tx_kicks++;
+  s_last_tx_ms = (uint32_t)pbl_uptime_ms();
   (void)pbl_mbox_send(pbl_rproc_sf32lb_get_tx_chan(BT_CONTROLLER), nullptr);
 
   pbl_mutex_unlock(&s_tx_lock);
