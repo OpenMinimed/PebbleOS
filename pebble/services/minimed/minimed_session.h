@@ -31,5 +31,9 @@ typedef struct {
   int32_t tank_min;        //!< minutes the reservoir lasts at the day's insulin, or unknown
 } MinimedStatsView;
 
+//! The history server's newest stored sequence number, as the watchface passes it on. Safe from
+//! any task. Without CONFIG_MINIMED_EXPORT it does nothing.
+void minimed_session_export_cursor(uint32_t server_last_seq);
+
 //! Fill `out` from the session's current state. Safe from the app task.
 void minimed_session_get_stats(MinimedStatsView *out);

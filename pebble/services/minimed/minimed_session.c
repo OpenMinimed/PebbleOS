@@ -18,6 +18,7 @@
 #include "minimed_basal_iob.h"
 #include "minimed_forecast.h"
 #include "minimed_history.h"
+#include "minimed_export.h"
 #include "minimed_idd_flags.h"
 #include "minimed_iob.h"
 #include "minimed_sake_sender.h"
@@ -129,6 +130,7 @@ static bool s_push_mode; // false until the first indication of this connection 
 #define PEND_TAS    0x10
 #define PEND_ANNUNC 0x20
 #define PEND_SENSOR_START 0x40
+#define PEND_EXPORT 0x80 // one window of the pump log for the history server
 static uint8_t s_pending;
 static uint8_t s_op;
 static uint64_t s_reset_flags; // union of received 0x101 flags awaiting a Reset Status write
@@ -1045,9 +1047,78 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
   }
 }
 
+#ifdef CONFIG_MINIMED_EXPORT
+// History export: the server's cursor and the pump's log after it, window by window. All state is
+// in s_export; nothing is stored on the watch, the server's cursor is the whole state.
+static MinimedExport s_export;
+static uint32_t s_export_hi;    // last sequence number of the window being read
+static bool s_export_stale;     // the server's cursor changed during the read: drop its result
+
+static void prv_export_send(void) {
+  uint8_t batch[MINIMED_EXPORT_BATCH_MAX];
+  const uint32_t utc = (uint32_t)pbl_realtime();
+  int32_t off;
+  const uint32_t pump_secs = prv_stats_offset(&off) ? (uint32_t)((int32_t)utc + off) : 0;
+  const uint16_t len = minimed_export_encode(&s_export, pump_secs, utc, batch, sizeof(batch));
+  if (len != 0) {
+    minimed_sake_sender_send_export(batch, len);
+  }
+}
+
+// Ask for the next window if the pump has records the server does not. Called when something
+// that can change that happens; a failed read is tried again from the minute tick.
+static void prv_export_maybe_request(void) {
+  if (!s_link_up || !s_annunc_have || !HAVE(MinimedChrIddRacp) || !HAVE(MinimedChrIddHistory) ||
+      !s_export.have_cursor || s_export.in_flight || s_export.read_to >= s_annunc_seq ||
+      (s_pending & PEND_EXPORT) || s_op == PEND_EXPORT) {
+    return;
+  }
+  prv_request(PEND_EXPORT);
+}
+
+static void prv_export_cursor(uint32_t seq) {
+  minimed_export_set_cursor(&s_export, seq);
+  s_export_stale = (s_op == PEND_EXPORT);
+  PBL_LOG_DBG("minimed: export cursor %lu", (unsigned long)seq);
+  prv_export_maybe_request();
+}
+
+static void prv_export_read_done(bool ok) {
+  if (!ok || s_export_stale) {
+    minimed_export_abort(&s_export);
+    s_export_stale = false;
+    if (ok) {
+      prv_export_maybe_request();
+    }
+    return;
+  }
+  if (minimed_export_finish_read(&s_export, s_export_hi)) {
+    prv_export_send();
+  } else {
+    prv_export_maybe_request(); // an empty window: the next one at once
+  }
+}
+
+// Once a minute: a batch the watchface did not take goes out again, and a failed read is retried.
+static void prv_export_tick(void) {
+  if (s_export.in_flight) {
+    prv_export_send();
+  } else {
+    prv_export_maybe_request();
+  }
+}
+#endif
+
 // One reassembled history record is complete: advance the cursor, and post a notification for a
 // new, un-silenced annunciation raise (never during the baseline read).
 static void prv_annunc_record_done(void) {
+#ifdef CONFIG_MINIMED_EXPORT
+  if (s_op == PEND_EXPORT) {
+    minimed_export_add_record(&s_export, s_hist, s_hist_len);
+    s_hist_len = 0;
+    return;
+  }
+#endif
   MinimedAnnunciation a;
   const MinimedAnnuncRecord r = minimed_annunciation_parse_record(s_hist, s_hist_len, &a);
   const uint8_t rec_len = s_hist_len;
@@ -1268,7 +1339,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     if (len < minimed_transport_max_value_len())
       prv_annunc_record_done();
     // A long catch-up read can outlive the 10 s op timer; each fragment is proof of progress.
-    if (s_op == PEND_ANNUNC) {
+    if (s_op == PEND_ANNUNC || s_op == PEND_EXPORT) {
       minimed_task_timer_start(TimerOpTimeout, OP_TIMEOUT_SECS * 1000);
     }
     return;
@@ -1297,7 +1368,16 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
         prv_backfill_maybe_request();
       }
       prv_op_complete();
+#ifdef CONFIG_MINIMED_EXPORT
+      prv_export_maybe_request(); // the log may have grown, or the baseline just made it known
+#endif
     }
+#ifdef CONFIG_MINIMED_EXPORT
+    if (s_op == PEND_EXPORT) {
+      prv_op_complete();
+      prv_export_read_done(ok);
+    }
+#endif
     return;
   }
   if (chr == MinimedChrIddSrcp) {
@@ -1483,6 +1563,9 @@ static void prv_reminder_timer(void) {
   const uint32_t now = (uint32_t)pbl_realtime();
   prv_sensor_reminder_notify_if_due(now);
   prv_tank_alert_if_due(now);
+#ifdef CONFIG_MINIMED_EXPORT
+  prv_export_tick();
+#endif
   char pump_status[20];
   if (minimed_status_compose(pump_status, sizeof(pump_status))) {
     const MinimedStatusTimers timers = minimed_status_get_timers();
@@ -1675,6 +1758,32 @@ static void prv_dispatch_timer(void) {
       prv_op_complete();
       return;
     }
+#ifdef CONFIG_MINIMED_EXPORT
+  } else if (s_pending & PEND_EXPORT) {
+    s_pending &= ~PEND_EXPORT;
+    uint32_t lo, hi;
+    if (!minimed_export_next_window(&s_export, s_annunc_seq, &lo, &hi)) {
+      if (s_pending != 0) {
+        minimed_task_timer_start(TimerDispatch, DISPATCH_DELAY_MS);
+      }
+      return; // nothing to read after all; the next trigger asks again
+    }
+    s_op = PEND_EXPORT;
+    s_hist_len = 0;
+    s_export_hi = hi;
+    // IDD RACP: report within range (33 5a 0f + min and max sequence number, u32 LE).
+    uint8_t req[11] = {0x33, 0x5A, 0x0F};
+    for (int i = 0; i < 4; i++) {
+      req[3 + i] = (uint8_t)(lo >> (8 * i));
+      req[7 + i] = (uint8_t)(hi >> (8 * i));
+    }
+    if (!minimed_transport_write(MinimedChrIddRacp, req, sizeof(req), TagIddRacpWrite, &status)) {
+      prv_log_gatt_err("IDD RACP", status, true);
+      prv_op_complete();
+      prv_export_read_done(false);
+      return;
+    }
+#endif
   } else if (s_pending & PEND_IOB) {
     s_pending &= ~PEND_IOB;
     s_op = PEND_IOB;
@@ -1739,6 +1848,11 @@ static void prv_op_timeout_timer(void) {
   if (op == PEND_ANNUNC && s_backfill_run) {
     prv_backfill_finish(); // keep what arrived; the samples read so far are still good
   }
+#ifdef CONFIG_MINIMED_EXPORT
+  if (op == PEND_EXPORT) {
+    prv_export_read_done(false);
+  }
+#endif
   if (op == PEND_STATUS || op == PEND_TAS) {
     // The timed-out read stays invalid; publish whatever the pair's other half delivered.
     prv_status_publish_if_done(op);
@@ -1763,6 +1877,12 @@ static void prv_write_done(const MinimedEvent *e) {
     prv_log_gatt_err("IDD RACP wr", e->status, false);
     if (s_op == PEND_ANNUNC)
       prv_op_complete();
+#ifdef CONFIG_MINIMED_EXPORT
+    if (s_op == PEND_EXPORT) {
+      prv_op_complete();
+      prv_export_read_done(false);
+    }
+#endif
   } else if (e->tag == TagSrcpWrite) {
     prv_log_gatt_err("SRCP wr", e->status, false);
     if (s_op == PEND_TAS)
@@ -2497,6 +2617,9 @@ static void prv_link_up(void) {
   s_hist_edge = 0;
   s_pending = 0;
   s_op = 0;
+#ifdef CONFIG_MINIMED_EXPORT
+  s_export_stale = false;
+#endif
   s_reset_flags = 0;
   s_push_mode = false; // a reconnect re-subscribes and must re-prove push
   s_idd_st.valid = false;
@@ -2637,6 +2760,14 @@ void minimed_session_handle_event(const MinimedEvent *e) {
     case MinimedEventTimer:
       prv_timer(e->tag);
       return;
+#ifdef CONFIG_MINIMED_EXPORT
+    case MinimedEventExportCursor:
+      if (e->len == 4) {
+        prv_export_cursor((uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8) |
+                          ((uint32_t)e->data[2] << 16) | ((uint32_t)e->data[3] << 24));
+      }
+      return;
+#endif
     default:
       break;
   }
@@ -2655,6 +2786,18 @@ void minimed_session_handle_event(const MinimedEvent *e) {
     default:
       break;
   }
+}
+
+void minimed_session_export_cursor(uint32_t server_last_seq) {
+#ifdef CONFIG_MINIMED_EXPORT
+  MinimedEvent e = {.type = MinimedEventExportCursor, .len = 4};
+  for (int i = 0; i < 4; i++) {
+    e.data[i] = (uint8_t)(server_last_seq >> (8 * i));
+  }
+  minimed_task_post(&e);
+#else
+  (void)server_last_seq;
+#endif
 }
 
 void minimed_session_get_stats(MinimedStatsView *out) {

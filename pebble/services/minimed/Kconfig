@@ -17,3 +17,12 @@ config MINIMED_HYPO
       Score a falling low on whether to treat it, show the result on the watchface and pop up an
       alert past the treat threshold. Reads the forecast's 4-hour window. About 20 KB of flash,
       most of it model weights.
+
+config MINIMED_EXPORT
+    bool "MiniMed history export"
+    depends on MINIMED_SAKE
+    default y
+    help
+      Read the pump's event log after the newest sequence number a history server holds, and send
+      the raw records to a watchface that announces CAP_HISTORY_EXPORT, which forwards them. The
+      pump is the buffer, so the watch stores nothing. About 1 KB of flash and 0.3 KB of RAM.
