@@ -33,6 +33,23 @@ static uint64_t prv_secs_from_now(uint32_t secs) {
   return pbl_uptime_ticks() + (uint64_t)secs * PBL_TICK_HZ;
 }
 
+#ifdef CONFIG_MINIMED_SAKE
+// With the host out of sync the controller has stopped answering. Another command only queues
+// behind a reset, so advertising waits for the host to sync again. Logs once per episode.
+static bool prv_host_unsynced(void) {
+  static bool s_logged;
+  if (ble_hs_synced()) {
+    s_logged = false;
+    return false;
+  }
+  if (!s_logged) {
+    s_logged = true;
+    PBL_LOG_WRN("Host not synced, advertising waits");
+  }
+  return true;
+}
+#endif
+
 static void prv_set_airing(const struct pbl_bt_adv *adv, bool short_interval) {
   if (adv == s_airing && (adv == nullptr || short_interval == s_airing_short)) {
     return;
@@ -120,6 +137,14 @@ static void prv_update(void) {
   if (adv == s_airing && short_interval == s_airing_short) {
     return;
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (prv_host_unsynced()) {
+    pbl_delayed_work_reschedule(&pbl_sys_workq, &s_work,
+                                PBL_TICKS((uint64_t)RETRY_S * PBL_TICK_HZ));
+    return;
+  }
+#endif
 
   prv_silence();
   rc = prv_air(adv, short_interval);
