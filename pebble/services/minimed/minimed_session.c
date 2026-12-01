@@ -1060,6 +1060,7 @@ static bool s_export_stale;     // the server's cursor changed during the read: 
 static bool s_export_first_read; // the read in flight asks for the pump's oldest record
 static uint32_t s_export_srv_seq;  // the server's newest sequence number, from its latest answer
 static uint32_t s_export_srv_prev; // the same at the previous summary
+static uint32_t s_export_answer_utc; // when the server last answered, for the stats view
 static uint8_t s_export_summary_ticks;
 static uint8_t s_export_nocursor_count;
 
@@ -1096,6 +1097,7 @@ static void prv_export_maybe_request(void) {
 
 static void prv_export_cursor(uint32_t seq) {
   s_export_srv_seq = seq;
+  s_export_answer_utc = (uint32_t)pbl_realtime();
   minimed_export_set_cursor(&s_export, seq);
   s_export_stale = (s_op == PEND_EXPORT);
   PBL_LOG_DBG("minimed: export cursor %lu", (unsigned long)seq);
@@ -2909,6 +2911,13 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   out->set_age_min = MINIMED_STATS_UNKNOWN_MIN;
   out->reservoir_mu = MINIMED_STATS_UNKNOWN_MIN;
   out->tank_min = MINIMED_STATS_UNKNOWN_MIN;
+  out->server_sync_age_s = MINIMED_STATS_UNKNOWN_AGE;
+#ifdef CONFIG_MINIMED_EXPORT
+  const uint32_t answered = s_export_answer_utc;
+  if (answered != 0) {
+    out->server_sync_age_s = now > answered ? now - answered : 0;
+  }
+#endif
 
   const uint32_t expiry = minimed_sensor_reminder_expiration(&s_sensor_reminder);
   if (expiry != 0) {
