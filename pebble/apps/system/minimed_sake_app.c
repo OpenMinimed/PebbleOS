@@ -91,7 +91,7 @@ static bool prv_item_on(const ToggleItem *item) {
 }
 
 // The treat thresholds the row steps through; 32 is the model's validated cut-off.
-static const uint8_t s_hypo_thresholds[] = {20, 25, 32, 40, 50, 60};
+static const uint8_t s_hypo_thresholds[] = {20, 25, 32, 36, 40, 50, 60};
 
 static void prv_hypo_threshold_step(void) {
   const uint8_t now = minimed_settings_get_hypo_treat_pct();
