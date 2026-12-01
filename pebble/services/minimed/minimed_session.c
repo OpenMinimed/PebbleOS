@@ -1462,7 +1462,9 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
                plain_len > 0 ? plain[0] : 0, plain_len > 1 ? plain[1] : 0,
                plain_len > 2 ? plain[2] : 0, plain_len > 3 ? plain[3] : 0,
                plain_len > 4 ? plain[4] : 0);
-      minimed_sake_log(line);
+      // Arrives after every status push, and its format is not confirmed on hardware, so there is
+      // nothing to tell a bad one from a good one: debug level only.
+      PBL_LOG_DBG("minimed: %s", line);
       prv_op_complete();
       return;
     }
