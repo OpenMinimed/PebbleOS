@@ -31,7 +31,7 @@
 #define SAKE_APP_MENU_REFRESH_MS 1000
 
 //! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
-//! model's treat threshold, which steps through a few values.
+//! model's treat threshold, which opens a number editor (0-100).
 typedef struct {
   const char *title;
   bool is_feature;
@@ -54,6 +54,7 @@ typedef struct {
   Window window;
   MenuLayer menu;
   const ToggleList *list;
+  NumberWindow *number; //!< the treat threshold editor, while one exists
 } ToggleWindow;
 
 typedef struct {
@@ -90,25 +91,8 @@ static bool prv_item_on(const ToggleItem *item) {
   return (mask & item->bit) != 0;
 }
 
-// The treat thresholds the row steps through; 32 is the model's validated cut-off.
-static const uint8_t s_hypo_thresholds[] = {20, 25, 32, 36, 40, 50, 60};
-
-static void prv_hypo_threshold_step(void) {
-  const uint8_t now = minimed_settings_get_hypo_treat_pct();
-  uint8_t next = s_hypo_thresholds[0];
-  for (uint16_t i = 0; i < ARRAY_LENGTH(s_hypo_thresholds); i++) {
-    if (s_hypo_thresholds[i] > now) {
-      next = s_hypo_thresholds[i];
-      break;
-    }
-  }
-  minimed_settings_set_hypo_treat_pct(next);
-}
-
 static void prv_item_toggle(const ToggleItem *item) {
-  if (item->is_hypo_threshold) {
-    prv_hypo_threshold_step();
-  } else if (item->is_feature) {
+  if (item->is_feature) {
     minimed_settings_set_features(minimed_settings_get_features() ^ item->bit);
   } else {
     minimed_settings_set_alerts(minimed_settings_get_alerts() ^ item->bit);
@@ -397,9 +381,37 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   menu_cell_basic_draw(ctx, cell, item->title, value, NULL);
 }
 
+// The treat threshold is any whole percent from 0 to 100; 32 is the model's validated cut-off.
+static void prv_threshold_selected(NumberWindow *number_window, void *context) {
+  ToggleWindow *toggle = context;
+  minimed_settings_set_hypo_treat_pct((uint8_t)number_window_get_value(number_window));
+  menu_layer_reload_data(&toggle->menu);
+  app_window_stack_remove(&number_window->window, true /* animated */);
+}
+
+static void prv_threshold_edit(ToggleWindow *toggle) {
+  // The previous editor is off the window stack by now; the click handler that closed it is done.
+  number_window_destroy(toggle->number);
+  toggle->number = number_window_create(
+      "Treat score %", (NumberWindowCallbacks){.selected = prv_threshold_selected}, toggle);
+  if (!toggle->number) {
+    return;
+  }
+  number_window_set_min(toggle->number, 0);
+  number_window_set_max(toggle->number, 100);
+  number_window_set_step_size(toggle->number, 1);
+  number_window_set_value(toggle->number, minimed_settings_get_hypo_treat_pct());
+  app_window_stack_push(&toggle->number->window, true /* animated */);
+}
+
 static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) {
-  const ToggleWindow *toggle = context;
-  prv_item_toggle(&toggle->list->items[index->row]);
+  ToggleWindow *toggle = context;
+  const ToggleItem *item = &toggle->list->items[index->row];
+  if (item->is_hypo_threshold) {
+    prv_threshold_edit(toggle);
+    return;
+  }
+  prv_item_toggle(item);
   menu_layer_reload_data(menu);
 }
 
@@ -415,6 +427,8 @@ static void prv_toggle_load(Window *window) {
 
 static void prv_toggle_unload(Window *window) {
   ToggleWindow *toggle = window_get_user_data(window);
+  number_window_destroy(toggle->number);
+  toggle->number = NULL;
   menu_layer_deinit(&toggle->menu);
 }
 

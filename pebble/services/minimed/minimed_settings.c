@@ -70,7 +70,7 @@ void minimed_settings_init(void) {
   pbl_settings_get(&fd, s_tank_alerts_key, sizeof(s_tank_alerts_key), &s_tank_alerts,
                     sizeof(s_tank_alerts));
   if (pbl_settings_get(&fd, s_hypo_treat_key, sizeof(s_hypo_treat_key), &v, sizeof(v)) == 0 &&
-      v >= 1 && v <= 100) {
+      v <= 100) {
     s_hypo_treat_pct = v;
   }
   pbl_settings_close(&fd);
@@ -137,7 +137,7 @@ static void prv_store_hypo_treat_cb(void *data) {
 }
 
 void minimed_settings_set_hypo_treat_pct(uint8_t pct) {
-  if (pct < 1 || pct > 100 || pct == s_hypo_treat_pct) {
+  if (pct > 100 || pct == s_hypo_treat_pct) {
     return;
   }
   PBL_LOG_INFO("minimed: settings hypo treat %u -> %u pct", s_hypo_treat_pct, pct);
