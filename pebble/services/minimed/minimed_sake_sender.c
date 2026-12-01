@@ -518,9 +518,11 @@ static void prv_ack_cb(void *ctx) {
 // normal use; a resend of the same batch writes the same bytes.
 static uint8_t s_export_blob[MINIMED_EXPORT_BATCH_MAX];
 static uint16_t s_export_len;
-// Its own transaction numbers, high up, so the phone's ACK for a batch is unlikely to match one
-// the watchface is waiting for (the watchface only sees an unknown ACK and drops it).
+// Its own transaction numbers, high up, and never the one the watchface used last or will use next,
+// so the phone's ACK for a batch cannot pass for one the watchface is waiting for. The watchface
+// only sees an unknown ACK and drops it.
 static uint8_t s_export_txn;
+static uint8_t s_wf_txn; // the transaction number of the watchface's latest message
 
 // KernelMain only. The batch does not go to the watchface: the watchface cannot send to the
 // phone side while the loopback holds its session. It goes to the phone itself, as an AppMessage
@@ -537,8 +539,12 @@ static void prv_export_cb(void *unused) {
   }
   static uint8_t s_msg[offsetof(AppMessagePush, dictionary) + MINIMED_EXPORT_BATCH_MAX + 16];
   AppMessagePush *push = (AppMessagePush *)s_msg;
+  uint8_t txn;
+  do {
+    txn = (uint8_t)(0x80 | (s_export_txn++ & 0x7F));
+  } while (txn == s_wf_txn || txn == (uint8_t)(s_wf_txn + 1));
   *push = (AppMessagePush){
-    .header = {.command = CMD_PUSH, .transaction_id = (uint8_t)(0x80 | (s_export_txn++ & 0x7F))},
+    .header = {.command = CMD_PUSH, .transaction_id = txn},
     .uuid = s_target_uuid,
   };
   DictionaryIterator iter;
@@ -601,6 +607,9 @@ static void prv_handle_watchface_push(uint8_t txn, const Uuid *uuid, const uint8
     return;
   }
   // Confirmed. Everything we send from here on is addressed and shaped by this announcement.
+#ifdef CONFIG_MINIMED_EXPORT
+  s_wf_txn = txn;
+#endif
   s_target_uuid = *uuid;
   s_have_target = true;
   if (announce.caps != s_caps || announce.graph_hours != s_graph_hours) {
