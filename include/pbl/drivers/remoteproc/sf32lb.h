@@ -149,11 +149,15 @@ int pbl_rproc_sf32lb_init(const struct pbl_device *dev);
 void pbl_rproc_sf32lb_coredump_prepare(void);
 
 #ifdef CONFIG_COREDUMP
-#define PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size)                 \
-  PBL_COREDUMP_LATE_REGION_DEFINE(sym##_sram, (const void *)(_sram_base), _sram_size, \
+// The HCPU to LCPU ring sits in HCPU RAM outside the firmware's own RAM region: dump it too, so a
+// dump shows what the HCPU sent as well as what the LCPU still holds.
+#define PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size, _mem_base, _mem_size) \
+  PBL_COREDUMP_REGION_DEFINE(sym##_ipc, (const void *)(_mem_base), _mem_size);                \
+  PBL_COREDUMP_LATE_REGION_DEFINE(sym##_sram, (const void *)(_sram_base), _sram_size,         \
                                   pbl_rproc_sf32lb_coredump_prepare)
 #else
-#define PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size) static_assert(true)
+#define PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size, _mem_base, _mem_size) \
+  static_assert(true)
 #endif
 /** @endcond */
 
@@ -183,7 +187,7 @@ void pbl_rproc_sf32lb_coredump_prepare(void);
                                 _sram_base, _sram_size, _r0_da, _r0_pa, _r0_size, _r1_da, _r1_pa,  \
                                 _r1_size, _hclk, _pclk, _pclk2, _lpclk, _rfc, _phy, _capture,      \
                                 _mac, _gpadc, _dmac, _lpsys_rcc, _hpsys_cfg, _pmuc, _cal)          \
-  PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size);                                   \
+  PBL_RPROC_SF32LB_COREDUMP_DEFINE(sym, _sram_base, _sram_size, _mem_base, _mem_size);             \
   PBL_RPROC_STATE_DEFINE(sym);                                                                     \
   PBL_DEVICE_INSTANCE(sym, struct pbl_rproc_sf32lb, struct pbl_rproc, rproc) {                     \
     .rproc = PBL_RPROC_INIT(sym, _name, pbl_rproc_sf32lb_init, nullptr, &pbl_rproc_sf32lb_ops),    \
