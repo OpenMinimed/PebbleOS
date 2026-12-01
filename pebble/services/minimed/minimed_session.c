@@ -1058,6 +1058,10 @@ static MinimedExport s_export;
 static uint32_t s_export_hi;    // last sequence number of the window being read
 static bool s_export_stale;     // the server's cursor changed during the read: drop its result
 static bool s_export_first_read; // the read in flight asks for the pump's oldest record
+static uint32_t s_export_srv_seq;  // the server's newest sequence number, from its latest answer
+static uint32_t s_export_srv_prev; // the same at the previous summary
+static uint8_t s_export_summary_ticks;
+static uint8_t s_export_nocursor_count;
 
 static void prv_export_send(void) {
   uint8_t batch[MINIMED_EXPORT_BATCH_MAX];
@@ -1082,6 +1086,7 @@ static void prv_export_maybe_request(void) {
 }
 
 static void prv_export_cursor(uint32_t seq) {
+  s_export_srv_seq = seq;
   minimed_export_set_cursor(&s_export, seq);
   s_export_stale = (s_op == PEND_EXPORT);
   PBL_LOG_DBG("minimed: export cursor %lu", (unsigned long)seq);
@@ -1112,12 +1117,55 @@ static void prv_export_read_done(bool ok) {
   }
 }
 
+// Every EXPORT_SUMMARY_MINUTES: how far the server is behind the pump, and how many records it took
+// since the last summary, to the app log and the flash log.
+#define EXPORT_SUMMARY_MINUTES 5U
+static void prv_export_summary(void) {
+  if (!s_link_up) {
+    return;
+  }
+  if (!s_export.have_cursor) {
+    // No answer from the server since the link came up: say so, but only every sixth summary, as a
+    // watch with no history export set up looks the same.
+    if (s_export_nocursor_count++ % 6 == 0) {
+      minimed_sake_log_evt("sync: no server answer");
+    }
+    return;
+  }
+  s_export_nocursor_count = 0;
+  if (!s_annunc_have) {
+    return;
+  }
+  const uint32_t srv = s_export_srv_seq;
+  const uint32_t behind_raw = (s_annunc_seq > srv) ? (s_annunc_seq - srv) : 0;
+  const uint32_t moved_raw = (srv > s_export_srv_prev && s_export_srv_prev != 0)
+                                 ? (srv - s_export_srv_prev)
+                                 : 0;
+  s_export_srv_prev = srv;
+  // Five digits is all the line has room for.
+  const unsigned behind = behind_raw > 99999U ? 99999U : (unsigned)behind_raw;
+  const unsigned moved = moved_raw > 99999U ? 99999U : (unsigned)moved_raw;
+  char line[32];
+  if (behind == 0) {
+    snprintf(line, sizeof(line), "sync ok, +%u/%um", moved, EXPORT_SUMMARY_MINUTES);
+  } else if (moved == 0) {
+    snprintf(line, sizeof(line), "sync stalled, %u behind", behind);
+  } else {
+    snprintf(line, sizeof(line), "sync +%u/%um, %u behind", moved, EXPORT_SUMMARY_MINUTES, behind);
+  }
+  minimed_sake_log_evt(line);
+}
+
 // Once a minute: a batch the watchface did not take goes out again, and a failed read is retried.
 static void prv_export_tick(void) {
   if (s_export.in_flight) {
     prv_export_send();
   } else {
     prv_export_maybe_request();
+  }
+  if (++s_export_summary_ticks >= EXPORT_SUMMARY_MINUTES) {
+    s_export_summary_ticks = 0;
+    prv_export_summary();
   }
 }
 #endif
