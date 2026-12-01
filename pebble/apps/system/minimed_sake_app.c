@@ -231,9 +231,11 @@ static void prv_stats_refresh(StatsWindow *w) {
   } else {
     // mmol/L to one decimal, with the pump's own constant (see the session's CGM display).
     const int32_t tenths = ((int32_t)d->mean_mgdl * 100000 + 90091) / 180182;
-    prv_stats_row(w, 0, "Time in range", "In %u%%, Under %u%%, Over %u%%",
-                  (unsigned)(100 - (d->low_x10 + 5) / 10 - (d->high_x10 + 5) / 10),
-                  (unsigned)((d->low_x10 + 5) / 10), (unsigned)((d->high_x10 + 5) / 10));
+    const unsigned under = (unsigned)((d->low_x10 + 5) / 10);
+    const unsigned over = (unsigned)((d->high_x10 + 5) / 10);
+    // One row, three lines: prv_stats_draw_row gives it the room.
+    prv_stats_row(w, 0, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
+                  under + over > 100 ? 0 : 100 - under - over, under, over);
     prv_stats_row(w, 1, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
     prv_stats_row(w, 2, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
   }
@@ -295,9 +297,38 @@ static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *cont
   return STATS_ROWS;
 }
 
+// The time-in-range row has three value lines, which the basic cell cannot draw: title and lines
+// are drawn here, and the row is taller.
+#define STATS_TIR_ROW   0
+#define STATS_TIR_LINES 3
+
+static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
+  const StatsWindow *w = context;
+  if (index->row == STATS_TIR_ROW && strchr(w->value[index->row], '\n') != NULL) {
+    return fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD)) +
+           STATS_TIR_LINES * fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_18)) + 8;
+  }
+  return menu_cell_basic_cell_height();
+}
+
 static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const StatsWindow *w = context;
-  menu_cell_basic_draw(ctx, cell, w->title[index->row], w->value[index->row], NULL);
+  if (index->row != STATS_TIR_ROW || strchr(w->value[index->row], '\n') == NULL) {
+    menu_cell_basic_draw(ctx, cell, w->title[index->row], w->value[index->row], NULL);
+    return;
+  }
+  const GFont title_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  const GFont line_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  const int16_t title_h = fonts_get_font_height(title_font);
+  const int16_t inset = menu_cell_basic_horizontal_inset();
+  const GRect bounds = layer_get_bounds_by_value(cell);
+  const int16_t width = bounds.size.w - 2 * inset;
+  graphics_draw_text(ctx, w->title[index->row], title_font,
+                     GRect(inset, 2, width, title_h), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, w->value[index->row], line_font,
+                     GRect(inset, 2 + title_h - 2, width, bounds.size.h - title_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 static void prv_stats_timer_cb(void *context) {
@@ -311,6 +342,7 @@ static void prv_stats_load(Window *window) {
   prv_init_menu(&w->menu, window, w,
                 &(MenuLayerCallbacks){
                   .get_num_rows = prv_stats_num_rows,
+                  .get_cell_height = prv_stats_cell_height,
                   .draw_row = prv_stats_draw_row,
                 });
   prv_stats_refresh(w);
@@ -472,6 +504,8 @@ static const RootItem s_root_items[] = {
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
+  {"Sensor alert", MINIMED_FEATURE_SENSOR_ALERT},
+  {"Tank alert", MINIMED_FEATURE_TANK_ALERT},
 #ifdef CONFIG_MINIMED_HYPO
   {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select},
 #endif
