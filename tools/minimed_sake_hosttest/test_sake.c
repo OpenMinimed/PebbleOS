@@ -19,6 +19,7 @@
 #include "minimed_sake_crypto.h"
 #include "minimed_status.h"
 #include "minimed_set_reminder.h"
+#include "minimed_expiry_alert.h"
 #include "minimed_sensor_reminder.h"
 #include "pebble_glucose_protocol.h"
 
@@ -869,47 +870,90 @@ static void section_sensor_reminder(void) {
 
   MinimedSensorReminder state;
   const uint32_t start = make_local_epoch(2026, 9, 7, 8, 5) + 10;
-  minimed_sensor_reminder_init(&state, start, duration, false);
+  minimed_sensor_reminder_init(&state, start, duration, 0);
   const uint32_t expiry = make_local_epoch(2026, 9, 14, 10, 5) + 10;
   check("sensor EOL uses session start plus expiration offset",
         minimed_sensor_reminder_expiration(&state) == expiry);
-  uint32_t status_expiry = 0;
-  check("daytime sensor status window is 07:00-09:00",
-        minimed_sensor_reminder_status_window(&state, make_local_epoch(2026, 9, 14, 7, 0),
-                                              &status_expiry) &&
-            status_expiry == expiry &&
-            !minimed_sensor_reminder_status_window(&state, make_local_epoch(2026, 9, 14, 9, 0),
-                                                    &status_expiry));
-  check("daytime sensor notification is due after the one-hour mark",
-        !minimed_sensor_reminder_notification_due(&state, make_local_epoch(2026, 9, 14, 9, 4)) &&
-            minimed_sensor_reminder_notification_due(&state, make_local_epoch(2026, 9, 14, 9, 6)));
-  MinimedSensorReminder morning;
-  minimed_sensor_reminder_init(&morning, make_local_epoch(2026, 9, 7, 7, 30), duration, false);
-  check("notification inside the status window lands at its 09:00 end",
-        !minimed_sensor_reminder_notification_due(&morning, make_local_epoch(2026, 9, 14, 8, 59)) &&
-            minimed_sensor_reminder_notification_due(&morning, make_local_epoch(2026, 9, 14, 9, 0)));
-  minimed_sensor_reminder_mark_notified(&morning);
-  check("sent notification clears the overlapping status reminder",
-        !minimed_sensor_reminder_status_window(&morning,
-                                               make_local_epoch(2026, 9, 14, 8, 59),
-                                               &status_expiry));
-  minimed_sensor_reminder_mark_notified(&state);
-  check("sensor notification is once per session",
-        !minimed_sensor_reminder_notification_due(&state, make_local_epoch(2026, 9, 14, 9, 6)));
-
-  MinimedSensorReminder early;
-  minimed_sensor_reminder_init(&early, make_local_epoch(2026, 9, 7, 2, 0), duration, false);
-  check("early-morning EOL moves status to the prior evening",
-        minimed_sensor_reminder_status_window(&early, make_local_epoch(2026, 9, 13, 18, 0),
-                                              &status_expiry) &&
-            !minimed_sensor_reminder_status_window(&early, make_local_epoch(2026, 9, 13, 20, 0),
-                                                    &status_expiry));
-  check("early-morning notification moves to 20:00 the prior evening",
-        !minimed_sensor_reminder_notification_due(&early, make_local_epoch(2026, 9, 13, 19, 59)) &&
-            minimed_sensor_reminder_notification_due(&early, make_local_epoch(2026, 9, 13, 20, 0)));
-  check("new sensor session rearms its notification",
+  state.alerts = MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H;
+  check("new sensor session rearms its alerts",
         minimed_sensor_reminder_set_session_start(&state, start + 7 * 24 * 60 * 60) &&
-            !state.notified);
+            state.alerts == 0);
+}
+
+static void section_expiry_alert(void) {
+  uint8_t fired;
+  // Expires Monday 14:00: a day and 3 hours before, no evening alert.
+  const uint32_t day = make_local_epoch(2026, 9, 14, 14, 0);
+  check("nothing is due before 24 hours out",
+        minimed_expiry_alert_due(day, day - 24 * 3600 - 1, 0, &fired) == 0 && fired == 0);
+  check("the 24 hour alert is due at 24 hours",
+        minimed_expiry_alert_due(day, day - 24 * 3600, 0, &fired) == MINIMED_EXPIRY_24H &&
+            fired == MINIMED_EXPIRY_24H);
+  check("a sent alert does not repeat",
+        minimed_expiry_alert_due(day, day - 24 * 3600 + 600, MINIMED_EXPIRY_24H, &fired) == 0 &&
+            fired == MINIMED_EXPIRY_24H);
+  check("the 3 hour alert follows",
+        minimed_expiry_alert_due(day, day - 3 * 3600, MINIMED_EXPIRY_24H, &fired) ==
+                MINIMED_EXPIRY_3H &&
+            fired == (MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H));
+  check("a daytime expiry has no evening alert",
+        minimed_expiry_alert_due(day, day - 60, MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H, &fired) ==
+            0);
+  check("nothing is due once it has expired",
+        minimed_expiry_alert_due(day, day, 0, &fired) == 0 && fired == 0);
+  check("a late start sends only the latest alert and marks the earlier one",
+        minimed_expiry_alert_due(day, day - 2 * 3600, 0, &fired) == MINIMED_EXPIRY_3H &&
+            fired == (MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H));
+
+  // Expires Tuesday 02:00: 20:00 Monday evening alert, 24 h alert at 02:00 Monday, 3 h at 23:00.
+  const uint32_t night = make_local_epoch(2026, 9, 15, 2, 0);
+  const uint32_t evening = make_local_epoch(2026, 9, 14, 20, 0);
+  check("a night expiry alerts at 20:00 the evening before",
+        minimed_expiry_alert_due(night, evening - 1, MINIMED_EXPIRY_24H, &fired) == 0 &&
+            minimed_expiry_alert_due(night, evening, MINIMED_EXPIRY_24H, &fired) ==
+                MINIMED_EXPIRY_EVENING &&
+            fired == (MINIMED_EXPIRY_24H | MINIMED_EXPIRY_EVENING));
+  check("the 3 hour alert is sent exactly, also at night",
+        minimed_expiry_alert_due(night, night - 3 * 3600, MINIMED_EXPIRY_24H | MINIMED_EXPIRY_EVENING,
+                                 &fired) == MINIMED_EXPIRY_3H);
+  // Expires Monday 21:30: 20:00 the same evening.
+  const uint32_t late = make_local_epoch(2026, 9, 14, 21, 30);
+  check("an expiry from 20:00 alerts at 20:00 the same day",
+        minimed_expiry_alert_due(late, make_local_epoch(2026, 9, 14, 19, 59),
+                                 MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H, &fired) == 0 &&
+            minimed_expiry_alert_due(late, make_local_epoch(2026, 9, 14, 20, 0),
+                                     MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H, &fired) ==
+                MINIMED_EXPIRY_EVENING);
+  // 08:00 itself is morning, 07:59 is night.
+  check("07:59 expires at night, 08:00 does not",
+        minimed_expiry_alert_due(make_local_epoch(2026, 9, 14, 7, 59),
+                                 make_local_epoch(2026, 9, 13, 20, 0),
+                                 MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H, &fired) ==
+                MINIMED_EXPIRY_EVENING &&
+            minimed_expiry_alert_due(make_local_epoch(2026, 9, 14, 8, 0),
+                                     make_local_epoch(2026, 9, 13, 20, 0),
+                                     MINIMED_EXPIRY_24H | MINIMED_EXPIRY_3H, &fired) == 0);
+}
+
+static void section_tank_minutes(void) {
+  MinimedStatsSummary s = {.basal_cu = 2000, .bolus_cu = 1000, .ins_cov = 100}; // 30 U a day
+  check("a 90 U tank at 30 U a day lasts 3 days",
+        minimed_stats_tank_minutes(&s, 90000) == 3 * 24 * 60);
+  check("meals count: the bolus part is in the rate",
+        minimed_stats_tank_minutes(&s, 15000) == 12 * 60);
+  s.ins_cov = 50; // half a day loaded: scaled up to the full day
+  check("less than a day of history is scaled up",
+        minimed_stats_tank_minutes(&s, 90000) == 3 * 24 * 60 / 2);
+  s.ins_cov = 24;
+  check("under a quarter of a day is unknown",
+        minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
+  s.ins_cov = 100;
+  check("no insulin or no reservoir is unknown",
+        minimed_stats_tank_minutes(&s, -1) == MINIMED_STATS_TANK_UNKNOWN);
+  s.basal_cu = 0;
+  s.bolus_cu = 0;
+  check("no insulin in the window is unknown",
+        minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
 }
 
 static void section_status(void) {
@@ -1774,6 +1818,8 @@ int main(void) {
   section_status();
   section_set_reminder();
   section_sensor_reminder();
+  section_expiry_alert();
+  section_tank_minutes();
   section_stats();
   section_annunciation();
   section_announce();
