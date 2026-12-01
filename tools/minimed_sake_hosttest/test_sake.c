@@ -1076,6 +1076,24 @@ static void section_export(void) {
   check("export: no records are taken while a batch waits",
         !minimed_export_add_record(&e, rec, export_record(rec, 2002, 0)));
 
+  // An empty server (cursor 0) and a pump log that starts far up: one empty window, then a jump.
+  minimed_export_set_cursor(&e, 0);
+  check("export: no jump asked before a window came back empty", !minimed_export_want_first(&e));
+  minimed_export_next_window(&e, 887557, &lo, &hi);
+  check("export: an empty window asks for the pump's oldest record",
+        !minimed_export_finish_read(&e, hi) && minimed_export_want_first(&e));
+  minimed_export_set_first(&e, 860123);
+  minimed_export_first_done(&e);
+  check("export: the read jumps to the start of the log",
+        !minimed_export_want_first(&e) &&
+            minimed_export_next_window(&e, 887557, &lo, &hi) && lo == 860123);
+  // The oldest record behind the read position changes nothing.
+  minimed_export_set_cursor(&e, 900);
+  minimed_export_set_first(&e, 500);
+  check("export: an older first record does not move the read back",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 901);
+  minimed_export_abort(&e);
+
   // The numbers wrap at the top without trouble.
   minimed_export_set_cursor(&e, 0xFFFFFFF0u);
   check("export: the window does not wrap",
