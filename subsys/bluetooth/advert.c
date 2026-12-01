@@ -17,6 +17,7 @@
 #include <pbl/util/math.h>
 
 #include <host/ble_gap.h>
+#include <host/ble_hs.h>
 #include <os/os_mbuf.h>
 
 #ifdef CONFIG_MINIMED_SAKE
@@ -128,8 +129,31 @@ bool pbl_bt_advert_client_get_tx_power(int8_t *tx_power) {
   return false;
 }
 
+#ifdef CONFIG_MINIMED_SAKE
+// With the host out of sync the controller has stopped answering. Another command only queues
+// behind a reset, so the advert jobs wait for the host to sync again. Logs once per episode.
+static bool prv_host_unsynced(void) {
+  static bool s_logged;
+  if (ble_hs_synced()) {
+    s_logged = false;
+    return false;
+  }
+  if (!s_logged) {
+    s_logged = true;
+    PBL_LOG_WRN("Host not synced, advertising waits");
+  }
+  return true;
+}
+#endif
+
 bool pbl_bt_advert_set_advertising_data(const struct pbl_bt_ad_data *ad_data) {
   int rc;
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (prv_host_unsynced()) {
+    return false;
+  }
+#endif
 
   rc = ble_gap_adv_set_data((uint8_t *)&ad_data->data, ad_data->ad_data_length);
   if (rc != 0) {
@@ -765,6 +789,12 @@ bool pbl_bt_advert_advertising_enable(uint32_t min_interval_ms, uint32_t max_int
     .itvl_min = BLE_GAP_ADV_ITVL_MS(min_interval_ms),
     .itvl_max = BLE_GAP_ADV_ITVL_MS(max_interval_ms),
   };
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (prv_host_unsynced()) {
+    return false;
+  }
+#endif
 
   // A PLAIN identity address (infer_auto(0) -> this watch's static-random identity). The pump
   // reconnects by identity address regardless of the advertised payload (HW-confirmed on asterix).
