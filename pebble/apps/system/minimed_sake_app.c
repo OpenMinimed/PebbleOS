@@ -30,11 +30,13 @@
 #define SAKE_APP_REFRESH_MS      400
 #define SAKE_APP_MENU_REFRESH_MS 1000
 
-//! One on/off row in a submenu: a bit in the alerts or the features settings mask.
+//! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
+//! model's treat threshold, which steps through a few values.
 typedef struct {
   const char *title;
   bool is_feature;
   uint8_t bit;
+  bool is_hypo_threshold;
 } ToggleItem;
 
 typedef struct {
@@ -88,8 +90,25 @@ static bool prv_item_on(const ToggleItem *item) {
   return (mask & item->bit) != 0;
 }
 
+// The treat thresholds the row steps through; 32 is the model's validated cut-off.
+static const uint8_t s_hypo_thresholds[] = {20, 25, 32, 40, 50, 60};
+
+static void prv_hypo_threshold_step(void) {
+  const uint8_t now = minimed_settings_get_hypo_treat_pct();
+  uint8_t next = s_hypo_thresholds[0];
+  for (uint16_t i = 0; i < ARRAY_LENGTH(s_hypo_thresholds); i++) {
+    if (s_hypo_thresholds[i] > now) {
+      next = s_hypo_thresholds[i];
+      break;
+    }
+  }
+  minimed_settings_set_hypo_treat_pct(next);
+}
+
 static void prv_item_toggle(const ToggleItem *item) {
-  if (item->is_feature) {
+  if (item->is_hypo_threshold) {
+    prv_hypo_threshold_step();
+  } else if (item->is_feature) {
     minimed_settings_set_features(minimed_settings_get_features() ^ item->bit);
   } else {
     minimed_settings_set_alerts(minimed_settings_get_alerts() ^ item->bit);
@@ -367,7 +386,15 @@ static uint16_t prv_toggle_num_rows(MenuLayer *menu, uint16_t section, void *con
 static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const ToggleWindow *toggle = context;
   const ToggleItem *item = &toggle->list->items[index->row];
-  menu_cell_basic_draw(ctx, cell, item->title, prv_item_on(item) ? "On" : "Off", NULL);
+  char pct[8];
+  const char *value;
+  if (item->is_hypo_threshold) {
+    snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_hypo_treat_pct());
+    value = pct;
+  } else {
+    value = prv_item_on(item) ? "On" : "Off";
+  }
+  menu_cell_basic_draw(ctx, cell, item->title, value, NULL);
 }
 
 static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) {
@@ -475,6 +502,7 @@ static const ToggleItem s_hypo_items[] = {
   {"Enabled", true, MINIMED_FEATURE_HYPO},
   {"Alert", false, MINIMED_ALERT_HYPO_MODEL},
   {"Alert in DND", false, MINIMED_ALERT_HYPO_DND_BYPASS},
+  {"Alert and band at", false, 0, true},
 };
 static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
 
