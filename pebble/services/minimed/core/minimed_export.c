@@ -33,6 +33,7 @@ void minimed_export_init(MinimedExport *e) {
 void minimed_export_set_cursor(MinimedExport *e, uint32_t server_last_seq) {
   const bool covers = e->in_flight && server_last_seq >= e->batch_last;
   e->have_cursor = true;
+  e->want_first = false;
   if (covers && server_last_seq < e->read_to) {
     // The batch is stored. Windows after it were not read yet, so read_to stays where it is.
   } else {
@@ -71,9 +72,11 @@ bool minimed_export_add_record(MinimedExport *e, const uint8_t *record, uint8_t 
 bool minimed_export_finish_read(MinimedExport *e, uint32_t hi) {
   if (e->count == 0) {
     e->read_to = hi;
+    e->want_first = true;
     prv_drop_batch(e);
     return false;
   }
+  e->want_first = false;
   e->read_to = e->overflow ? e->batch_last : hi;
   e->in_flight = true;
   return true;
@@ -91,6 +94,20 @@ uint16_t minimed_export_encode(const MinimedExport *e, uint32_t pump_secs, uint3
   prv_put32(out + 6, utc);
   memcpy(out + MINIMED_EXPORT_HEADER_LEN, e->body, e->body_len);
   return total;
+}
+
+bool minimed_export_want_first(const MinimedExport *e) {
+  return e->want_first && e->have_cursor && !e->in_flight;
+}
+
+void minimed_export_set_first(MinimedExport *e, uint32_t seq) {
+  if (seq > 0 && e->read_to + 1 < seq) {
+    e->read_to = seq - 1;
+  }
+}
+
+void minimed_export_first_done(MinimedExport *e) {
+  e->want_first = false;
 }
 
 void minimed_export_abort(MinimedExport *e) {
