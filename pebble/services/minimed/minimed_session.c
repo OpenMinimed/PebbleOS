@@ -1338,8 +1338,13 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
                  (unsigned)(flags >> 32), (unsigned)flags, (unsigned)plain_len);
 
     uint8_t req = 0;
-    if (flags & MINIMED_IDD_FLAG_NEW_CGM)
+    if (flags & MINIMED_IDD_FLAG_NEW_CGM) {
       req |= PEND_CGM;
+      // No flag marks a reservoir change, and the pushes keep the dead-man poll from firing,
+      // so ride the status pair on each new reading to keep the tank current.
+      req |= (HAVE(MinimedChrIddStatus) ? PEND_STATUS : 0) |
+             (HAVE(MinimedChrIddSrcp) ? PEND_TAS : 0);
+    }
     if (flags & (MINIMED_IDD_FLAG_THERAPY_CONTROL | MINIMED_IDD_FLAG_OPERATIONAL |
                  MINIMED_IDD_FLAG_THERAPY_ALGORITHM | MINIMED_IDD_FLAG_SENSOR_STATUS_MESSAGE |
                  MINIMED_IDD_FLAG_SENSOR_CHANGED)) {
