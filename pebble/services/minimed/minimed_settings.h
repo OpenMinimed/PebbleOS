@@ -55,7 +55,7 @@ void minimed_settings_set_features(uint8_t mask);
 //! the TREAT band. Default MINIMED_HYPO_TREAT_DEFAULT, the model's validated cut-off.
 #define MINIMED_HYPO_TREAT_DEFAULT 32
 uint8_t minimed_settings_get_hypo_treat_pct(void);
-//! Persists only when the value changes. A value outside 1-100 is ignored.
+//! Persists only when the value changes. A value above 100 is ignored; 0 treats on every score.
 void minimed_settings_set_hypo_treat_pct(uint8_t pct);
 
 //! Persist the set-reminder start time and last notification date (YYYYMMDD).
