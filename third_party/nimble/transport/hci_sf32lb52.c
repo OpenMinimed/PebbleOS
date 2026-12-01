@@ -97,6 +97,8 @@ static bool s_open;
 static bool s_busy;
 // Data from the LCPU yet to read; it may sleep once there is none, so its RAM stays untouched
 static volatile uint32_t s_rx_pending;
+// Doorbell counters and times (ms uptime), read by pbl_hci_sf32lb52_dump_state() after a failure
+static volatile uint32_t s_tx_kicks, s_tx_dones, s_rx_kicks, s_last_tx_ms, s_last_rx_ms;
 
 static struct os_mbuf *prv_alloc_acl_from_ll(void) {
   struct os_mbuf *om = ble_transport_alloc_acl_from_ll();
@@ -314,10 +316,13 @@ static void prv_mbox_rx(const struct pbl_mbox_client *cl, const void *msg) {
   volatile struct ring *rx = prv_rx();
 
   s_rx_pending = prv_ring_used(rx->rd_idx, rx->wr_idx, (uint32_t)rx->size);
+  s_rx_kicks++;
+  s_last_rx_ms = (uint32_t)pbl_uptime_ms();
   pbl_sem_give(&s_hci_data_ready);
 }
 
 static void prv_mbox_tx_done(const struct pbl_mbox_client *cl, const void *msg, int ret) {
+  s_tx_dones++;
   pbl_irq_lock();
   if (s_open && prv_ring_empty(prv_tx())) {
     prv_set_busy(false);
@@ -332,6 +337,20 @@ static const struct pbl_mbox_client s_mbox_cl = {
   .rx_callback = prv_mbox_rx,
   .tx_done = prv_mbox_tx_done,
 };
+
+void pbl_hci_sf32lb52_dump_state(void) {
+  volatile struct ring *tx = prv_tx();
+  volatile struct ring *rx = prv_rx();
+  const uint32_t now = (uint32_t)pbl_uptime_ms();
+
+  PBL_LOG_ERR("hci: open %d busy %d rx_pending %lu", s_open, s_busy, (unsigned long)s_rx_pending);
+  PBL_LOG_ERR("hci: tx rd %08lx wr %08lx, rx rd %08lx wr %08lx", (unsigned long)tx->rd_idx,
+              (unsigned long)tx->wr_idx, (unsigned long)rx->rd_idx, (unsigned long)rx->wr_idx);
+  PBL_LOG_ERR("hci: tx kicks %lu done %lu, rx kicks %lu", (unsigned long)s_tx_kicks,
+              (unsigned long)s_tx_dones, (unsigned long)s_rx_kicks);
+  PBL_LOG_ERR("hci: last tx %lu ms ago, last rx %lu ms ago", (unsigned long)(now - s_last_tx_ms),
+              (unsigned long)(now - s_last_rx_ms));
+}
 
 static int prv_write(const void *data, size_t len) {
   const uint8_t *buf = data;
@@ -353,6 +372,8 @@ static int prv_write(const void *data, size_t len) {
       prv_set_busy(true);
       pbl_irq_unlock();
 
+      s_tx_kicks++;
+      s_last_tx_ms = (uint32_t)pbl_uptime_ms();
       (void)pbl_mbox_send(&LCPU->tx_chan, nullptr);
       continue;
     }
