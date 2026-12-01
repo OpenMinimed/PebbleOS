@@ -263,13 +263,23 @@ void app_message_out_handle_ack_nack_received(const AppMessageHeader *header) {
   AppMessageCtxOutbox *outbox = &app_state_get_app_message_ctx()->outbox;
 
   if (!prv_is_awaiting_ack(outbox->phase)) {
+#ifdef CONFIG_MINIMED_SAKE
+    // The phone ACKs the history batches the firmware sends in the watchface's name: expected.
+    PBL_LOG_DBG("Received (n)ack, but was not expecting one");
+#else
     PBL_LOG_ERR("Received (n)ack, but was not expecting one");
+#endif
     return;
   }
 
   if (outbox->transaction_id != header->transaction_id) {
+#ifdef CONFIG_MINIMED_SAKE
+    PBL_LOG_DBG("Tx ID mismatch: %" PRIu8 " != %" PRIu8, outbox->transaction_id,
+                header->transaction_id);
+#else
     PBL_LOG_ERR("Tx ID mismatch: %" PRIu8 " != %" PRIu8, outbox->transaction_id,
                 header->transaction_id);
+#endif
     return;
   }
 
