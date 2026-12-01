@@ -51,6 +51,13 @@ uint8_t minimed_settings_get_features(void);
 void minimed_settings_set_alerts(uint8_t mask);
 void minimed_settings_set_features(uint8_t mask);
 
+//! The hypo model's treat score, in percent, from which its alert pops up and the watchface shows
+//! the TREAT band. Default MINIMED_HYPO_TREAT_DEFAULT, the model's validated cut-off.
+#define MINIMED_HYPO_TREAT_DEFAULT 32
+uint8_t minimed_settings_get_hypo_treat_pct(void);
+//! Persists only when the value changes. A value outside 1-100 is ignored.
+void minimed_settings_set_hypo_treat_pct(uint8_t pct);
+
 //! Persist the set-reminder start time and last notification date (YYYYMMDD).
 void minimed_settings_get_set_reminder(uint32_t *set_started_at, uint32_t *last_notification_day);
 void minimed_settings_set_set_reminder(uint32_t set_started_at, uint32_t last_notification_day);
