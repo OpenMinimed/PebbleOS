@@ -5,13 +5,11 @@
 
 #include "minimed_sensor_reminder.h"
 
+
 #include <stdlib.h>
-#include <time.h>
 
 #define CGMS_START_TIME_BYTES 11
 #define SENSOR_EXPIRATION_VALUE_OFFSET 8
-#define MORNING_CUTOFF_MINUTES (9 * 60)
-#define NOTIFICATION_QUIET_START 21
 
 static int64_t prv_days_from_civil(int32_t year, uint32_t month, uint32_t day) {
   year -= month <= 2;
@@ -24,11 +22,11 @@ static int64_t prv_days_from_civil(int32_t year, uint32_t month, uint32_t day) {
 }
 
 void minimed_sensor_reminder_init(MinimedSensorReminder *state, uint32_t session_start,
-                                  uint16_t expiration_minutes, bool notified) {
+                                  uint16_t expiration_minutes, uint8_t alerts) {
   *state = (MinimedSensorReminder){
       .session_start = session_start,
       .expiration_minutes = expiration_minutes,
-      .notified = notified,
+      .alerts = alerts,
   };
 }
 
@@ -68,7 +66,7 @@ bool minimed_sensor_reminder_parse_expiration(const uint8_t *value, uint16_t len
 bool minimed_sensor_reminder_set_session_start(MinimedSensorReminder *state, uint32_t timestamp) {
   if (timestamp == 0 || timestamp == state->session_start) return false;
   state->session_start = timestamp;
-  state->notified = false;
+  state->alerts = 0;
   return true;
 }
 
@@ -81,63 +79,4 @@ bool minimed_sensor_reminder_set_expiration(MinimedSensorReminder *state, uint16
 uint32_t minimed_sensor_reminder_expiration(const MinimedSensorReminder *state) {
   if (state->session_start == 0 || state->expiration_minutes == 0) return 0;
   return state->session_start + (uint32_t)state->expiration_minutes * 60;
-}
-
-static uint32_t prv_local_time_on_day(uint32_t timestamp, int day_offset, int hour) {
-  const time_t base = (time_t)timestamp;
-  struct tm local;
-  if (localtime_r(&base, &local) == NULL) return 0;
-  local.tm_mday += day_offset;
-  local.tm_hour = hour;
-  local.tm_min = 0;
-  local.tm_sec = 0;
-  local.tm_isdst = -1;
-  const time_t result = mktime(&local);
-  return result > 0 ? (uint32_t)result : 0;
-}
-
-bool minimed_sensor_reminder_status_window(const MinimedSensorReminder *state, uint32_t now,
-                                           uint32_t *expiration_out) {
-  const uint32_t expiration = minimed_sensor_reminder_expiration(state);
-  if (expiration == 0 || state->notified || now >= expiration) return false;
-  const time_t expiry_time = (time_t)expiration;
-  struct tm expiry_local;
-  if (localtime_r(&expiry_time, &expiry_local) == NULL) return false;
-
-  const int minute_of_day = expiry_local.tm_hour * 60 + expiry_local.tm_min;
-  const uint32_t start = minute_of_day <= MORNING_CUTOFF_MINUTES
-                             ? prv_local_time_on_day(expiration, -1, 18)
-                             : prv_local_time_on_day(expiration, 0, 7);
-  const uint32_t end = minute_of_day <= MORNING_CUTOFF_MINUTES
-                           ? prv_local_time_on_day(expiration, -1, 20)
-                           : prv_local_time_on_day(expiration, 0, 9);
-  if (start == 0 || end == 0 || now < start || now >= end) return false;
-  *expiration_out = expiration;
-  return true;
-}
-
-bool minimed_sensor_reminder_notification_due(const MinimedSensorReminder *state, uint32_t now) {
-  const uint32_t expiration = minimed_sensor_reminder_expiration(state);
-  if (expiration == 0 || state->notified || now >= expiration) return false;
-  const time_t expiry_time = (time_t)expiration;
-  struct tm expiry_local;
-  if (localtime_r(&expiry_time, &expiry_local) == NULL) return false;
-  const int expiry_minute_of_day = expiry_local.tm_hour * 60 + expiry_local.tm_min;
-  const uint32_t target = expiration - 60 * 60;
-  const time_t target_time = (time_t)target;
-  struct tm target_local;
-  if (localtime_r(&target_time, &target_local) == NULL) return false;
-  uint32_t notification_time = target;
-  if (expiry_minute_of_day <= MORNING_CUTOFF_MINUTES) {
-    notification_time = prv_local_time_on_day(expiration, -1, 20);
-  } else if (target_local.tm_hour < MORNING_CUTOFF_MINUTES / 60) {
-    notification_time = prv_local_time_on_day(expiration, 0, 9);
-  } else if (target_local.tm_hour >= NOTIFICATION_QUIET_START) {
-    notification_time = prv_local_time_on_day(target, 0, 20);
-  }
-  return notification_time != 0 && now >= notification_time;
-}
-
-void minimed_sensor_reminder_mark_notified(MinimedSensorReminder *state) {
-  state->notified = true;
 }

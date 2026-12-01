@@ -19,8 +19,10 @@
 //! Features that can be switched off at runtime (the feature mask). All default on.
 #define MINIMED_FEATURE_HYPO            0x01 //!< run the hypo (treat-or-wait) model at all
 #define MINIMED_FEATURE_PREDICTOR       0x02 //!< run the 30-minute forecast
-#define MINIMED_FEATURE_SET_REMINDER    0x04 //!< infusion set reminder (status line and popup)
-#define MINIMED_FEATURE_SENSOR_REMINDER 0x08 //!< sensor expiry reminder (status line and popup)
+#define MINIMED_FEATURE_SET_REMINDER    0x04 //!< infusion set reminder (popup)
+//                                      0x08 was the sensor status line, now gone: keep the bit free
+#define MINIMED_FEATURE_TANK_ALERT      0x10 //!< alerts before the tank runs out
+#define MINIMED_FEATURE_SENSOR_ALERT    0x20 //!< alerts before the sensor expires
 
 //! Load the persisted values, if any, at boot. Call once, before the first annunciation can
 //! possibly arrive (minimed_sake_read_init is fine).
@@ -53,8 +55,12 @@ void minimed_settings_set_features(uint8_t mask);
 void minimed_settings_get_set_reminder(uint32_t *set_started_at, uint32_t *last_notification_day);
 void minimed_settings_set_set_reminder(uint32_t set_started_at, uint32_t last_notification_day);
 
-//! Persist sensor session start, expiration duration, and whether its notification was sent.
+//! Persist sensor session start, expiration duration, and the MINIMED_EXPIRY_* alerts sent.
 void minimed_settings_get_sensor_reminder(uint32_t *session_start, uint16_t *duration_minutes,
-                                          bool *notified);
+                                          uint8_t *alerts);
 void minimed_settings_set_sensor_reminder(uint32_t session_start, uint16_t duration_minutes,
-                                          bool notified);
+                                          uint8_t alerts);
+
+//! Persist the MINIMED_EXPIRY_* alerts sent for the current tank.
+uint8_t minimed_settings_get_tank_alerts(void);
+void minimed_settings_set_tank_alerts(uint8_t alerts);
