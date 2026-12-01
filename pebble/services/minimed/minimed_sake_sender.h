@@ -45,6 +45,11 @@ void minimed_sake_sender_add_graph_point(uint32_t timestamp, int32_t mgdl);
 void minimed_sake_sender_backfill_graph(const uint32_t *timestamps, const int16_t *mgdl,
                                         uint8_t count);
 
+//! One batch of raw history records for the history server (KEY_EXPORT_BATCH), for a watchface
+//! that announced CAP_HISTORY_EXPORT; dropped otherwise. The batch is copied. Safe from any task;
+//! the actual send runs on KernelMain. Returns false if no watchface can take it now.
+bool minimed_sake_sender_send_export(const uint8_t *batch, uint16_t len);
+
 //! The predicted glucose 30 minutes after the current reading, mg/dL (KEY_PREDICTED_BG). `valid`
 //! false clears it: the key is then omitted, and the watchface falls back to its own extrapolation.
 //! Safe to call from the BT host task; the actual send runs on KernelMain.

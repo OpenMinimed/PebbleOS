@@ -9,7 +9,10 @@
 #include "kernel/event_loop.h"
 #include "minimed_glucose_announce.h"
 #include "minimed_graph.h"
+#include "minimed_export.h"
+#include "minimed_session.h"
 #include <pbl/pp/protocol.h>
+#include <pbl/pp/send.h>
 #include <pbl/pp/transport.h>
 #include "pbl/util/size.h"
 #include <pbl/kernel/mutex.h>
@@ -499,6 +502,78 @@ static void prv_ack_and_resend_cb(void *ctx) {
   prv_push_bg_cb(NULL);
 }
 
+// KernelMain only. ACK a message that only carried the history server's answer, so the watchface
+// outbox succeeds. Nothing is resent: the watchface already has the state it showed.
+static void prv_ack_cb(void *ctx) {
+  AppMessageAck *ack = (AppMessageAck *)FRAME_PAYLOAD;
+  *ack = (AppMessageAck){
+    .header = {.command = CMD_ACK, .transaction_id = (uint8_t)(uintptr_t)ctx},
+  };
+  prv_inject(sizeof(*ack));
+}
+
+#ifdef CONFIG_MINIMED_EXPORT
+// The batch waits here for KernelMain. One batch is in flight at most, and the session sends the
+// next one only after the server answered, so a second copy never overwrites an unsent one in
+// normal use; a resend of the same batch writes the same bytes.
+static uint8_t s_export_blob[MINIMED_EXPORT_BATCH_MAX];
+static uint16_t s_export_len;
+// Its own transaction numbers, high up, so the phone's ACK for a batch is unlikely to match one
+// the watchface is waiting for (the watchface only sees an unknown ACK and drops it).
+static uint8_t s_export_txn;
+
+// KernelMain only. The batch does not go to the watchface: the watchface cannot send to the
+// phone side while the loopback holds its session. It goes to the phone itself, as an AppMessage
+// of the watchface's UUID, which the Pebble app hands to the watchface's JavaScript. With no phone
+// there is no system session and nothing is sent; the session sends the batch again later.
+static void prv_export_cb(void *unused) {
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT)) {
+    return;
+  }
+  struct pbl_pp_session *phone = pbl_pp_session_get_system();
+  if (phone == NULL) {
+    PBL_LOG_DBG("export: no phone session");
+    return;
+  }
+  static uint8_t s_msg[offsetof(AppMessagePush, dictionary) + MINIMED_EXPORT_BATCH_MAX + 16];
+  AppMessagePush *push = (AppMessagePush *)s_msg;
+  *push = (AppMessagePush){
+    .header = {.command = CMD_PUSH, .transaction_id = (uint8_t)(0x80 | (s_export_txn++ & 0x7F))},
+    .uuid = s_target_uuid,
+  };
+  DictionaryIterator iter;
+  DictionaryResult res = dict_write_begin(&iter, (uint8_t *)&push->dictionary,
+                                          sizeof(s_msg) - offsetof(AppMessagePush, dictionary));
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  res |= dict_write_data(&iter, KEY_EXPORT_BATCH, s_export_blob, s_export_len);
+  pbl_mutex_unlock(&s_list_lock);
+  if (res != DICT_OK) {
+    minimed_sake_log_evt("export dict fail");
+    return;
+  }
+  const size_t len = offsetof(AppMessagePush, dictionary) + dict_write_end(&iter);
+  const int rc = pbl_pp_send(phone, APP_MESSAGE_ENDPOINT_ID, s_msg, len, 0);
+  PBL_LOG_DBG("export: batch len=%u rc=%d", (unsigned)s_export_len, rc);
+}
+#endif
+
+bool minimed_sake_sender_send_export(const uint8_t *batch, uint16_t len) {
+#ifdef CONFIG_MINIMED_EXPORT
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT) || len == 0 ||
+      len > sizeof(s_export_blob)) {
+    return false;
+  }
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  memcpy(s_export_blob, batch, len);
+  s_export_len = len;
+  pbl_mutex_unlock(&s_list_lock);
+  launcher_task_add_callback(prv_export_cb, NULL);
+  return true;
+#else
+  return false;
+#endif
+}
+
 // KernelMain only. NACK a message that was not an announcement, so the app sees its send fail
 // rather than the message vanishing. By now prv_get_uuid has stopped claiming this watchface, so
 // its retry routes wherever it was meant to go.
@@ -540,6 +615,12 @@ static void prv_handle_watchface_push(uint8_t txn, const Uuid *uuid, const uint8
   // returning to a watchface relaunches it and re-announces.
   if (s_have_not_glucose && uuid_equal(uuid, &s_not_glucose_uuid)) {
     s_have_not_glucose = false;
+  }
+  if (announce.has_export_cursor) {
+    // The server's answer: not a launch, so no state is sent again.
+    minimed_session_export_cursor(announce.export_cursor);
+    launcher_task_add_callback(prv_ack_cb, (void *)(uintptr_t)txn);
+    return;
   }
   launcher_task_add_callback(prv_ack_and_resend_cb, (void *)(uintptr_t)txn);
 }
