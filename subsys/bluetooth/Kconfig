@@ -154,6 +154,15 @@ config MINIMED_SAKE
       hardware bring-up only; hijacks BLE advertising, so the normal phone
       link is unavailable while enabled. Off by default.
 
+config MINIMED_AUTO_DUAL_SECS
+    int "Seconds after boot until the watch enters DUAL mode by itself"
+    depends on MINIMED_SAKE
+    default 300
+    help
+      The watch starts in NORMAL mode, so a bad DUAL mode can be replaced with a firmware sideload
+      in the first minutes. After this time it enters DUAL, unless the mode was changed by hand.
+      0 keeps NORMAL until the mode is changed by hand.
+
 source "pebble/services/minimed/Kconfig"
 source "pebble/services/minimed/stubs/Kconfig"
 
