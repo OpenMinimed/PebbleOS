@@ -20,6 +20,7 @@
 #include "minimed_status.h"
 #include "minimed_set_reminder.h"
 #include "minimed_expiry_alert.h"
+#include "minimed_export.h"
 #include "minimed_sensor_reminder.h"
 #include "pebble_glucose_protocol.h"
 
@@ -956,6 +957,132 @@ static void section_tank_minutes(void) {
         minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
 }
 
+// A record with a given sequence number: type 0xf005, offset 0, `extra` data bytes.
+static uint8_t export_record(uint8_t *out, uint32_t seq, uint8_t extra) {
+  out[0] = 0x05;
+  out[1] = 0xf0;
+  for (int i = 0; i < 4; i++) {
+    out[2 + i] = (uint8_t)(seq >> (8 * i));
+  }
+  out[6] = 0;
+  out[7] = 0;
+  for (uint8_t i = 0; i < extra; i++) {
+    out[8 + i] = (uint8_t)(0xA0 + i);
+  }
+  return (uint8_t)(8 + extra);
+}
+
+static void section_export(void) {
+  MinimedExport e;
+  uint8_t rec[MINIMED_EXPORT_RECORD_MAX];
+  uint8_t out[MINIMED_EXPORT_BATCH_MAX];
+  uint32_t lo = 0, hi = 0;
+
+  minimed_export_init(&e);
+  check("export: nothing is read before the server cursor is known",
+        !minimed_export_next_window(&e, 1000, &lo, &hi));
+
+  minimed_export_set_cursor(&e, 100);
+  check("export: up to date, nothing to read", !minimed_export_next_window(&e, 100, &lo, &hi));
+  check("export: first window starts after the cursor",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 101 &&
+            hi == 100 + MINIMED_EXPORT_WINDOW);
+  check("export: a window ends at the newest record",
+        (minimed_export_abort(&e), minimed_export_next_window(&e, 105, &lo, &hi)) && lo == 101 &&
+            hi == 105);
+
+  // Three records come back out of a window of 12, with a gap in the numbers.
+  minimed_export_abort(&e);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  uint8_t n = export_record(rec, 101, 2);
+  check("export: a record is taken", minimed_export_add_record(&e, rec, n));
+  n = export_record(rec, 103, 5);
+  minimed_export_add_record(&e, rec, n);
+  n = export_record(rec, 104, 0);
+  minimed_export_add_record(&e, rec, n);
+  check("export: a short record is refused", !minimed_export_add_record(&e, rec, 7));
+  check("export: the read ends with a batch", minimed_export_finish_read(&e, hi));
+  check("export: no new window while a batch waits",
+        !minimed_export_next_window(&e, 1000, &lo, &hi));
+  const uint16_t len = minimed_export_encode(&e, 123456, 1700000000, out, sizeof(out));
+  check("export: the batch has header and records",
+        len == MINIMED_EXPORT_HEADER_LEN + (1 + 10) + (1 + 13) + (1 + 8) &&
+            out[0] == MINIMED_EXPORT_VERSION && out[1] == 3 && out[2] == (123456 & 0xff) &&
+            out[6] == (1700000000 & 0xff) && out[10] == 10 && out[11] == 0x05);
+  check("export: a batch that waits is given again",
+        minimed_export_encode(&e, 1, 2, out, sizeof(out)) == len);
+  check("export: the encoder checks the room", minimed_export_encode(&e, 1, 2, out, len - 1) == 0);
+
+  // The server stored up to 104: the whole window is done.
+  minimed_export_set_cursor(&e, 104);
+  check("export: an answer that covers the batch moves on past the window",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 101 + MINIMED_EXPORT_WINDOW);
+
+  // An answer below the batch (a partial store) reads again from there.
+  minimed_export_abort(&e);
+  minimed_export_set_cursor(&e, 200);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  n = export_record(rec, 205, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_finish_read(&e, hi);
+  minimed_export_set_cursor(&e, 201);
+  check("export: an answer below the batch reads again from the answer",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 202);
+
+  // A window with no record at all moves on without waiting for an answer.
+  minimed_export_set_cursor(&e, 300);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  check("export: an empty window gives no batch", !minimed_export_finish_read(&e, hi));
+  check("export: and the next one follows at once",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 301 + MINIMED_EXPORT_WINDOW);
+
+  // A server that lost data gives a lower cursor: the watch reads again from there.
+  minimed_export_set_cursor(&e, 50);
+  check("export: a lower cursor is believed",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 51);
+
+  // Records that do not fit: the rest is read again, from the last one that fitted.
+  minimed_export_set_cursor(&e, 1000);
+  minimed_export_next_window(&e, 5000, &lo, &hi);
+  uint32_t seq = 1001;
+  int taken = 0;
+  while (seq <= hi) {
+    n = export_record(rec, seq, 40); // 48 bytes each
+    if (minimed_export_add_record(&e, rec, n)) {
+      taken++;
+    }
+    seq++;
+  }
+  check("export: the batch holds what fits", taken == 3 && e.count == 3);
+  check("export: the full batch is sent", minimed_export_finish_read(&e, hi));
+  minimed_export_set_cursor(&e, 1003);
+  check("export: the next window starts after the last record that fitted",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 1004);
+
+  // A read that fails is read again; a batch that waits is not lost.
+  minimed_export_set_cursor(&e, 2000);
+  minimed_export_next_window(&e, 5000, &lo, &hi);
+  n = export_record(rec, 2001, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_abort(&e);
+  check("export: an aborted read is read again",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 2001 && e.count == 0);
+  n = export_record(rec, 2001, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_finish_read(&e, hi);
+  minimed_export_abort(&e);
+  check("export: an abort keeps a batch that waits",
+        minimed_export_encode(&e, 1, 2, out, sizeof(out)) != 0);
+  check("export: no records are taken while a batch waits",
+        !minimed_export_add_record(&e, rec, export_record(rec, 2002, 0)));
+
+  // The numbers wrap at the top without trouble.
+  minimed_export_set_cursor(&e, 0xFFFFFFF0u);
+  check("export: the window does not wrap",
+        minimed_export_next_window(&e, 0xFFFFFFFFu, &lo, &hi) && lo == 0xFFFFFFF1u &&
+            hi == 0xFFFFFFFCu);
+}
+
 static void section_status(void) {
   printf("--- pump status ---\n");
   char out[20];
@@ -1819,6 +1946,7 @@ int main(void) {
   section_set_reminder();
   section_sensor_reminder();
   section_expiry_alert();
+  section_export();
   section_tank_minutes();
   section_stats();
   section_annunciation();
