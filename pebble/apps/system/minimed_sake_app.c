@@ -472,7 +472,6 @@ static const RootItem s_root_items[] = {
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
-  {"Sensor reminder", MINIMED_FEATURE_SENSOR_REMINDER},
 #ifdef CONFIG_MINIMED_HYPO
   {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select},
 #endif

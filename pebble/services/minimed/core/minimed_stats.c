@@ -239,3 +239,13 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
     }
   }
 }
+
+int32_t minimed_stats_tank_minutes(const MinimedStatsSummary *s, int32_t reservoir_mu) {
+  const uint32_t total_cu = s->basal_cu + s->bolus_cu;
+  if (reservoir_mu < 0 || total_cu == 0 || s->ins_cov < 25) {
+    return MINIMED_STATS_TANK_UNKNOWN;
+  }
+  const uint32_t per_day_cu = total_cu * 100u / s->ins_cov;
+  // milli-units over 0.01 U a day, in minutes: mu / (10 * cu) days * 1440
+  return (int32_t)((uint32_t)reservoir_mu * 144u / per_day_cu);
+}

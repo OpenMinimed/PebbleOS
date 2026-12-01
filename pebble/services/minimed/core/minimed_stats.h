@@ -80,3 +80,9 @@ void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts);
 
 //! The window ending at `now`.
 void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out);
+
+#define MINIMED_STATS_TANK_UNKNOWN INT32_MIN
+//! Minutes the reservoir lasts, if it keeps using what the last 24 hours used (basal and bolus
+//! together, so meals are in it). A window with less than a day of insulin is scaled up, but not
+//! from under a quarter of a day. MINIMED_STATS_TANK_UNKNOWN when it cannot be told.
+int32_t minimed_stats_tank_minutes(const MinimedStatsSummary *s, int32_t reservoir_mu);

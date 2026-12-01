@@ -25,6 +25,7 @@
 #include "minimed_stats.h"
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
+#include "minimed_expiry_alert.h"
 #include "minimed_set_reminder.h"
 #include "minimed_task.h"
 #include "minimed_transport.h"
@@ -363,6 +364,11 @@ static bool s_stats_full_read;   // the read in progress is the full-day one
 static uint32_t s_stats_oldest;  // oldest event time of the read in progress, watch clock
 static int32_t s_stats_reservoir_mu = INT32_MIN; // last read, milli-units
 static bool s_stats_reservoir_logged;
+// Tank alerts sent for the current tank. They rearm when the estimate climbs back over 26 h, and
+// they wait for half a day of insulin in the window.
+static uint8_t s_tank_alerts;
+#define TANK_ALERT_REARM_MIN     (26 * 60)
+#define TANK_ALERT_MIN_COVERAGE  50
 static uint8_t s_pump_batt_pct = 0xFF;
 static uint8_t s_gst_batt_pct = 0xFF;
 
@@ -1129,7 +1135,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
         minimed_sensor_reminder_set_expiration(&s_sensor_reminder, minutes)) {
       minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
                                            s_sensor_reminder.expiration_minutes,
-                                           s_sensor_reminder.notified);
+                                           s_sensor_reminder.alerts);
     }
     return;
   }
@@ -1392,30 +1398,10 @@ static void prv_wd_timer(void) {
 // always requested as a pair when both chars exist; publish once the pair's other read is no
 // longer queued -- ops are serialised, so "not pending" means "done or never requested". A read
 // that failed leaves its struct invalid, and the mapping just skips its clauses.
-// Send the pump status to the watchface, or a set reminder in its place while the pump has
-// nothing to say. Returns true when what the watchface shows changed.
-static bool prv_send_reminder_status(const char *pump_status, MinimedStatusTimers timers,
-                                     uint32_t now) {
+// Send the pump status to the watchface. Returns true when what the watchface shows changed.
+// Sensor and set reminders are alerts, never a status line.
+static bool prv_send_status(const char *pump_status, MinimedStatusTimers timers) {
   const char *display = pump_status;
-  char set_status[20];
-  uint32_t sensor_expiration;
-  if (pump_status[0] == '\0' && s_sensor_session_current &&
-      minimed_settings_feature_enabled(MINIMED_FEATURE_SENSOR_REMINDER) &&
-      minimed_sensor_reminder_status_window(&s_sensor_reminder, now, &sensor_expiration)) {
-    display = "SENSOR";
-    timers = (MinimedStatusTimers){.end = sensor_expiration};
-  } else if (pump_status[0] == '\0' && s_set_reminder.have_reservoir &&
-             minimed_settings_feature_enabled(MINIMED_FEATURE_SET_REMINDER) &&
-             minimed_set_reminder_morning_window(&s_set_reminder, now)) {
-    const uint32_t age_days = minimed_set_reminder_age_days(&s_set_reminder, now);
-    if (age_days > 99) {
-      snprintf(set_status, sizeof(set_status), "INF SET 99+ DAYS");
-    } else {
-      snprintf(set_status, sizeof(set_status), "INF SET %lu DAYS OLD", (unsigned long)age_days);
-    }
-    display = set_status;
-    timers = (MinimedStatusTimers){0};
-  }
   if (s_watch_status_sent && strcmp(s_watch_status, display) == 0 &&
       s_watch_status_start == timers.start && s_watch_status_end == timers.end) {
     return false;
@@ -1429,32 +1415,78 @@ static bool prv_send_reminder_status(const char *pump_status, MinimedStatusTimer
   return true;
 }
 
+// "6h 05m" for a number of minutes.
+static void prv_hours_minutes(char *buf, size_t size, uint32_t minutes) {
+  snprintf(buf, size, "%uh %02um", (unsigned)(minutes / 60 % 1000), (unsigned)(minutes % 60));
+}
+
+// The sensor alerts: 24 h and 3 h before it expires, and at 20:00 for one that expires at night.
 static void prv_sensor_reminder_notify_if_due(uint32_t now) {
-  if (!s_sensor_session_current ||
-      !minimed_settings_feature_enabled(MINIMED_FEATURE_SENSOR_REMINDER) ||
-      !minimed_sensor_reminder_notification_due(&s_sensor_reminder, now)) {
+  if (!s_sensor_session_current || !minimed_settings_feature_enabled(MINIMED_FEATURE_SENSOR_ALERT)) {
     return;
   }
   const uint32_t expiration = minimed_sensor_reminder_expiration(&s_sensor_reminder);
-  const uint32_t remaining_min = (expiration - now + 59) / 60;
+  uint8_t fired;
+  if (minimed_expiry_alert_due(expiration, now, s_sensor_reminder.alerts, &fired) == 0) {
+    return;
+  }
+  char left[12];
   char body[48];
-  snprintf(body, sizeof(body), "Sensor expires in %luh %02lum", (unsigned long)(remaining_min / 60),
-           (unsigned long)(remaining_min % 60));
-  minimed_alert_popup_push("MiniMed", body, false);
-  minimed_sensor_reminder_mark_notified(&s_sensor_reminder);
+  prv_hours_minutes(left, sizeof(left), (expiration - now + 59) / 60);
+  snprintf(body, sizeof(body), "Sensor expires in %s", left);
+  minimed_alert_popup_push("Sensor", body, false);
+  s_sensor_reminder.alerts = fired;
   minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
                                        s_sensor_reminder.expiration_minutes,
-                                       s_sensor_reminder.notified);
-  minimed_sake_log_evt("sensor reminder notification");
+                                       s_sensor_reminder.alerts);
+  minimed_sake_log_evt("sensor expiry alert");
+}
+
+// The tank alerts, on the same schedule as the sensor's, for the time the reservoir lasts.
+static void prv_tank_alert_if_due(uint32_t now) {
+  if (!minimed_settings_feature_enabled(MINIMED_FEATURE_TANK_ALERT) ||
+      s_stats_reservoir_mu == INT32_MIN) {
+    return;
+  }
+  MinimedStatsSummary day;
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  minimed_stats_summary(&s_stats, now, &day);
+  pbl_mutex_unlock(&s_stats_lock);
+  // Half a day of insulin at least, or a night of basal alone gives a wrong rate.
+  const int32_t tank_min = minimed_stats_tank_minutes(&day, s_stats_reservoir_mu);
+  if (tank_min == MINIMED_STATS_TANK_UNKNOWN || day.ins_cov < TANK_ALERT_MIN_COVERAGE) {
+    return;
+  }
+  if (tank_min > TANK_ALERT_REARM_MIN) {
+    // A new tank, or a lower rate: the next one that runs low alerts again.
+    s_tank_alerts = 0;
+    minimed_settings_set_tank_alerts(0);
+    return;
+  }
+  uint8_t fired;
+  if (minimed_expiry_alert_due(now + (uint32_t)tank_min * 60u, now, s_tank_alerts, &fired) == 0) {
+    return;
+  }
+  char left[12];
+  char body[48];
+  prv_hours_minutes(left, sizeof(left), (uint32_t)tank_min);
+  snprintf(body, sizeof(body), "Tank empty in ~%s, %u.%u U", left,
+           (unsigned)((s_stats_reservoir_mu + 50) / 1000 % 1000),
+           (unsigned)((s_stats_reservoir_mu + 50) % 1000 / 100));
+  minimed_alert_popup_push("Tank", body, false);
+  s_tank_alerts = fired;
+  minimed_settings_set_tank_alerts(fired);
+  minimed_sake_log_evt("tank alert");
 }
 
 static void prv_reminder_timer(void) {
   const uint32_t now = (uint32_t)pbl_realtime();
   prv_sensor_reminder_notify_if_due(now);
+  prv_tank_alert_if_due(now);
   char pump_status[20];
   if (minimed_status_compose(pump_status, sizeof(pump_status))) {
     const MinimedStatusTimers timers = minimed_status_get_timers();
-    if (prv_send_reminder_status(pump_status, timers, now)) {
+    if (prv_send_status(pump_status, timers)) {
       minimed_sake_sender_commit();
     }
   }
@@ -1487,7 +1519,7 @@ static void prv_status_publish_if_done(uint8_t completed_op) {
   char label[20];
   if (minimed_status_compose(label, sizeof(label))) {
     const MinimedStatusTimers timers = minimed_status_get_timers();
-    prv_send_reminder_status(label, timers, now);
+    prv_send_status(label, timers);
     static char s_logged_label[20];
     static MinimedStatusTimers s_logged_timers;
     if (strcmp(label, s_logged_label) != 0 || timers.start != s_logged_timers.start ||
@@ -1943,7 +1975,7 @@ static void prv_sensor_start_update(const uint8_t *plain, uint16_t len) {
   if (minimed_sensor_reminder_set_session_start(&s_sensor_reminder, session_start)) {
     minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
                                          s_sensor_reminder.expiration_minutes,
-                                         s_sensor_reminder.notified);
+                                         s_sensor_reminder.alerts);
     minimed_sake_log_evt("sensor session changed");
   }
 }
@@ -2584,9 +2616,10 @@ void minimed_session_init(void) {
   minimed_set_reminder_init(&s_set_reminder, set_started_at, last_notification_day);
   uint32_t sensor_start;
   uint16_t sensor_duration;
-  bool sensor_notified;
-  minimed_settings_get_sensor_reminder(&sensor_start, &sensor_duration, &sensor_notified);
-  minimed_sensor_reminder_init(&s_sensor_reminder, sensor_start, sensor_duration, sensor_notified);
+  uint8_t sensor_alerts;
+  minimed_settings_get_sensor_reminder(&sensor_start, &sensor_duration, &sensor_alerts);
+  minimed_sensor_reminder_init(&s_sensor_reminder, sensor_start, sensor_duration, sensor_alerts);
+  s_tank_alerts = minimed_settings_get_tank_alerts();
 }
 
 void minimed_session_task_started(void) {
@@ -2646,13 +2679,6 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   }
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;
-    // Reservoir over the day's insulin. The day's total is scaled up while less than a day of
-    // insulin history is loaded, but not from less than a quarter of one.
-    const uint32_t total_cu = out->day.basal_cu + out->day.bolus_cu;
-    if (total_cu > 0 && out->day.ins_cov >= 25) {
-      const uint32_t per_day_cu = total_cu * 100u / out->day.ins_cov;
-      // milli-units over 0.01 U a day, in minutes: mu / (10 * cu) days * 1440
-      out->tank_min = (int32_t)((uint32_t)s_stats_reservoir_mu * 144u / per_day_cu);
-    }
+    out->tank_min = minimed_stats_tank_minutes(&out->day, s_stats_reservoir_mu);
   }
 }

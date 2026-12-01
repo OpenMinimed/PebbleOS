@@ -29,7 +29,9 @@ static const char s_sensor_duration_key[] = "sensorDuration";
 static const char s_sensor_notified_key[] = "sensorNotified";
 static uint32_t s_sensor_start;
 static uint16_t s_sensor_duration;
-static uint8_t s_sensor_notified;
+static uint8_t s_sensor_notified; // the MINIMED_EXPIRY_* alerts sent
+static const char s_tank_alerts_key[] = "tankAlerts";
+static uint8_t s_tank_alerts;
 
 // Defaults until the user changes them: low-BG pump alerts and the hypo alert, which also rings
 // through Quiet Time (a predicted low should wake you, like a real pump alarm would).
@@ -63,6 +65,8 @@ void minimed_settings_init(void) {
                     sizeof(s_sensor_duration));
   pbl_settings_get(&fd, s_sensor_notified_key, sizeof(s_sensor_notified_key), &s_sensor_notified,
                     sizeof(s_sensor_notified));
+  pbl_settings_get(&fd, s_tank_alerts_key, sizeof(s_tank_alerts_key), &s_tank_alerts,
+                    sizeof(s_tank_alerts));
   pbl_settings_close(&fd);
 }
 
@@ -189,21 +193,45 @@ static void prv_store_sensor_reminder_cb(void *unused) {
 }
 
 void minimed_settings_get_sensor_reminder(uint32_t *session_start, uint16_t *duration_minutes,
-                                          bool *notified) {
+                                          uint8_t *alerts) {
   *session_start = s_sensor_start;
   *duration_minutes = s_sensor_duration;
-  *notified = s_sensor_notified != 0;
+  *alerts = s_sensor_notified;
 }
 
 void minimed_settings_set_sensor_reminder(uint32_t session_start, uint16_t duration_minutes,
-                                          bool notified) {
-  const uint8_t notified_value = notified ? 1 : 0;
+                                          uint8_t alerts) {
   if (session_start == s_sensor_start && duration_minutes == s_sensor_duration &&
-      notified_value == s_sensor_notified) {
+      alerts == s_sensor_notified) {
     return;
   }
   s_sensor_start = session_start;
   s_sensor_duration = duration_minutes;
-  s_sensor_notified = notified_value;
+  s_sensor_notified = alerts;
   launcher_task_add_callback(prv_store_sensor_reminder_cb, NULL);
+}
+
+static void prv_store_tank_alerts_cb(void *unused) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: tank alerts persist open fail");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_tank_alerts_key, sizeof(s_tank_alerts_key), &s_tank_alerts,
+                       sizeof(s_tank_alerts)) != 0) {
+    PBL_LOG_WRN("minimed: tank alerts persist set fail");
+  }
+  pbl_settings_close(&fd);
+}
+
+uint8_t minimed_settings_get_tank_alerts(void) {
+  return s_tank_alerts;
+}
+
+void minimed_settings_set_tank_alerts(uint8_t alerts) {
+  if (alerts == s_tank_alerts) {
+    return;
+  }
+  s_tank_alerts = alerts;
+  launcher_task_add_callback(prv_store_tank_alerts_cb, NULL);
 }
