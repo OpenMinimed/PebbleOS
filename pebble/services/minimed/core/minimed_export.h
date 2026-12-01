@@ -27,6 +27,17 @@
 #define MINIMED_EXPORT_BATCH_MAX (MINIMED_EXPORT_HEADER_LEN + MINIMED_EXPORT_BODY_MAX)
 #define MINIMED_EXPORT_VERSION 1
 
+//! What the watchface shows of the export (KEY_EXPORT_STATE).
+#define MINIMED_EXPORT_STATE_SYNCED  0 //!< the server has every record of the pump
+#define MINIMED_EXPORT_STATE_SYNCING 1 //!< records are on their way
+#define MINIMED_EXPORT_STATE_ERROR   2 //!< the server lacks records and has taken none for a while
+//! Minute ticks without progress, while the server lacks records, before the state is ERROR.
+#define MINIMED_EXPORT_STALL_TICKS 3
+//! Seconds the server has to lack records before the state is SYNCING. A batch on a slow mobile
+//! network and a slow server takes a while, and a record that arrives and goes through at once
+//! should not make the icon blink.
+#define MINIMED_EXPORT_SYNCING_GRACE_SECS 20
+
 typedef struct {
   bool have_cursor;   //!< the server's cursor is known: nothing is read before that
   uint32_t read_to;   //!< newest sequence number already read (or skipped) from the pump
@@ -34,6 +45,10 @@ typedef struct {
   bool in_flight;     //!< a batch was handed out and has no answer yet
   bool overflow;      //!< a record of the window did not fit; the window is read again from it
   bool want_first;    //!< a window came back empty: ask the pump where its log starts
+  uint32_t server_seq; //!< the server's newest sequence number, from its latest answer
+  uint32_t tick_seq;  //!< `server_seq` at the previous tick
+  uint8_t stall_ticks; //!< ticks in a row the server lacked records and did not move
+  uint32_t lag_since; //!< when the server was first seen lacking records (0: it is not)
   uint8_t count;      //!< records in `body`
   uint16_t body_len;
   uint8_t body[MINIMED_EXPORT_BODY_MAX];
@@ -82,3 +97,12 @@ void minimed_export_first_done(MinimedExport *e);
 //! again. A batch that waits for its answer stays, and `encode` gives it again, for a phone that
 //! missed it.
 void minimed_export_abort(MinimedExport *e);
+
+//! Once a minute, with the pump's newest sequence number (0 if not known yet): counts the ticks
+//! in which the server lacked records and its answer did not move.
+void minimed_export_tick(MinimedExport *e, uint32_t newest);
+//! The export's state for the watchface (MINIMED_EXPORT_STATE_*), at time `now` (seconds, any
+//! clock that does not go back). SYNCED while there is no cursor or the pump's head is not known:
+//! nothing can be said then, and a watch with no history export set up looks the same. SYNCED
+//! too until the server has lacked records for MINIMED_EXPORT_SYNCING_GRACE_SECS.
+uint8_t minimed_export_state(MinimedExport *e, uint32_t newest, uint32_t now);
