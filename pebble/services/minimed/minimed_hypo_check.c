@@ -25,9 +25,10 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 // The hypo model's own popup, like a pump alarm's: once when the treat score first reaches
 // HYPO_ALERT_TREAT_PCT, then not again until it has dropped below (or left the falling-low regime)
 // AND the cooldown has passed, so a score hovering at the threshold cannot buzz every 5 minutes.
-// The threshold is the watchface's default TREAT level (HYPO_TREAT_THRESHOLD_DEFAULT there, the
-// model's validated cut-off); the phone-set threshold only reaches the watchface. Switched on and
-// off by its own setting (MINIMED_ALERT_HYPO_MODEL, "Alert" in the MiniMed app's Hypo model menu).
+// The same threshold decides what the watchface gets: the score is sent, and so the TREAT banner
+// shows, only from this level up, so the banner and the popup always come together. 32 is the
+// model's validated cut-off. The popup is switched on and off by its own setting
+// (MINIMED_ALERT_HYPO_MODEL, "Alert" in the MiniMed app's Hypo model menu).
 #define HYPO_ALERT_TREAT_PCT     32
 #define HYPO_ALERT_COOLDOWN_SECS (30 * 60)
 static bool s_hypo_alert_armed = true;
@@ -105,6 +106,10 @@ void minimed_hypo_check(const MinimedPredictWindow *win, const char *bg_str) {
   const int32_t pct = (int32_t)(h.treat_pct + 0.5f);
   const int32_t p_low_pct = (int32_t)(h.p_low * 100.0f + 0.5f);
   prv_hypo_alert(&h, pct, early, bg_str);
-  minimed_sake_sender_send_hypo(true, (uint8_t)(pct < 0 ? 0 : (pct > 100 ? 100 : pct)),
+  if (pct < HYPO_ALERT_TREAT_PCT) {
+    minimed_sake_sender_send_hypo(false, 0, 0); // below the threshold the watchface shows nothing
+    return;
+  }
+  minimed_sake_sender_send_hypo(true, (uint8_t)(pct > 100 ? 100 : pct),
                                 (uint8_t)(p_low_pct < 0 ? 0 : (p_low_pct > 100 ? 100 : p_low_pct)));
 }
