@@ -84,6 +84,10 @@ void minimed_sake_sender_forget_entries(uint32_t from_ts, uint32_t to_ts);
 //! call from the BT host task; the actual send runs on KernelMain.
 void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_pct);
 
+//! How the history export stands (EXPORT_STATE_*), for the watchface's sync icon. Sent with the
+//! next state push, and only to a watchface that announced CAP_HISTORY_EXPORT.
+void minimed_sake_sender_send_export_state(uint8_t state);
+
 //! Latest insulin-on-board for the watchface, e.g. "2.5" (pre-formatted display string, IU). The
 //! watchface adds the unit. Stored like the BG value, but does NOT advance the BG
 //! timestamp (IOB and BG arrive from separate pump reads). Safe to call from the BT host task.
