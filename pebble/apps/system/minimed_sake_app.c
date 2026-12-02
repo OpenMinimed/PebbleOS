@@ -212,7 +212,7 @@ static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
 
 // The forecast's score since boot: rmse = forecast RMSE, cf = the carry-forward baseline's RMSE
 // (both mg/dL), n = scored forecasts.
-static void prv_stats_predictor(StatsWindow *w, int row) {
+static void prv_stats_predictor(StatsWindow *w, int row, int32_t first_min) {
 #ifdef CONFIG_MINIMED_PREDICTOR
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR)) {
     prv_stats_row(w, row, "Predictor", "Off");
@@ -221,7 +221,11 @@ static void prv_stats_predictor(StatsWindow *w, int row) {
   uint32_t rmse_x10, cf_x10, n;
   minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
   if (n == 0) {
-    prv_stats_row(w, row, "Predictor", "no score yet");
+    if (first_min > 0) {
+      prv_stats_row(w, row, "Predictor", "no score yet (first in %ld min)", (long)first_min);
+    } else {
+      prv_stats_row(w, row, "Predictor", "no score yet");
+    }
   } else {
     prv_stats_row(w, row, "Predictor", "rmse %lu.%lu cf %lu.%lu n%lu",
                   (unsigned long)(rmse_x10 / 10), (unsigned long)(rmse_x10 % 10),
@@ -285,7 +289,7 @@ static void prv_stats_refresh(StatsWindow *w) {
     prv_stats_row(w, 10, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
-  prv_stats_predictor(w, 11);
+  prv_stats_predictor(w, 11, v.pred_first_min);
   if (d->ins_cov < 25) {
     prv_stats_row(w, 12, "Carbs last 24h", "no data");
   } else {
