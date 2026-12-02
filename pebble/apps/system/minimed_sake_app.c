@@ -14,6 +14,7 @@
 #include "applib/ui/ui.h"
 #include <pbl/kernel/malloc.h>
 #include <applib/app_malloc.h>
+#include "minimed_forecast.h"
 #include "minimed_glucose_format.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
@@ -32,12 +33,14 @@
 #define SAKE_APP_MENU_REFRESH_MS 1000
 
 //! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
-//! model's treat threshold, which opens a number editor (0-100).
+//! model's treat threshold, which opens a number editor (0-100), or the predictor's score reset,
+//! which asks first.
 typedef struct {
   const char *title;
   bool is_feature;
   uint8_t bit;
   bool is_hypo_threshold;
+  bool is_reset_score;
 } ToggleItem;
 
 typedef struct {
@@ -395,7 +398,9 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   const ToggleItem *item = &toggle->list->items[index->row];
   char pct[8];
   const char *value;
-  if (item->is_hypo_threshold) {
+  if (item->is_reset_score) {
+    value = NULL;
+  } else if (item->is_hypo_threshold) {
     snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_hypo_treat_pct());
     value = pct;
   } else {
@@ -427,9 +432,37 @@ static void prv_threshold_edit(ToggleWindow *toggle) {
   app_window_stack_push(&toggle->number->window, true /* animated */);
 }
 
+static void prv_reset_confirm(ClickRecognizerRef recognizer, void *context) {
+  minimed_forecast_reset_score();
+  confirmation_dialog_pop(context);
+}
+
+static void prv_reset_decline(ClickRecognizerRef recognizer, void *context) {
+  confirmation_dialog_pop(context);
+}
+
+static void prv_reset_click_config(void *context) {
+  window_single_click_subscribe(BUTTON_ID_UP, prv_reset_confirm);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_reset_decline);
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_reset_decline);
+}
+
+static void prv_reset_push(void) {
+  ConfirmationDialog *confirmation = confirmation_dialog_create("Reset score");
+  Dialog *dialog = confirmation_dialog_get_dialog(confirmation);
+  dialog_set_text(dialog, "Reset predictor score?");
+  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
+  confirmation_dialog_set_click_config_provider(confirmation, prv_reset_click_config);
+  app_confirmation_dialog_push(confirmation);
+}
+
 static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) {
   ToggleWindow *toggle = context;
   const ToggleItem *item = &toggle->list->items[index->row];
+  if (item->is_reset_score) {
+    prv_reset_push();
+    return;
+  }
   if (item->is_hypo_threshold) {
     prv_threshold_edit(toggle);
     return;
@@ -560,6 +593,22 @@ static void prv_hypo_select(MinimedSakeAppData *data) {
 }
 #endif
 
+#ifdef CONFIG_MINIMED_PREDICTOR
+static const ToggleItem s_predictor_items[] = {
+  {"Enabled", true, MINIMED_FEATURE_PREDICTOR},
+  {"Reset score", false, 0, false, true},
+};
+static const ToggleList s_predictor = {s_predictor_items, ARRAY_LENGTH(s_predictor_items)};
+
+static const char *prv_predictor_subtitle(MinimedSakeAppData *data) {
+  return minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR) ? "On" : "Off";
+}
+
+static void prv_predictor_select(MinimedSakeAppData *data) {
+  prv_toggle_push(&data->toggle, &s_predictor);
+}
+#endif
+
 static const char *prv_unit_subtitle(MinimedSakeAppData *data) {
   return minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L";
 }
@@ -588,7 +637,7 @@ static const RootItem s_root_items[] = {
   {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select, true},
 #endif
 #ifdef CONFIG_MINIMED_PREDICTOR
-  {"Predictor", MINIMED_FEATURE_PREDICTOR},
+  {"Predictor", 0, prv_predictor_subtitle, prv_predictor_select, true},
 #endif
   {"Log", 0, NULL, prv_log_select},
   {"Forget pump", 0, NULL, prv_forget_select},
