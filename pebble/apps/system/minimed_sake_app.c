@@ -65,7 +65,7 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 13
+#define STATS_ROWS 15
 
 typedef struct {
   Window window;
@@ -79,6 +79,7 @@ typedef struct {
   Window window;
   MenuLayer menu;
   char pump_alerts_summary[32];
+  char hypo_summary[20];
   AppTimer *refresh_timer;
   ToggleWindow toggle;
   LogWindow log;
@@ -125,33 +126,7 @@ static void prv_window_init(Window *window, const char *name, void *data, Window
 //////////////
 
 static void prv_log_refresh(LogWindow *log) {
-  const char *mode = (minimed_sake_get_mode() == MinimedSakeModeDual)
-                         ? (minimed_sake_pump_paired() ? "MODE: DUAL (FE81)" : "MODE: DUAL (FE82)")
-                         : "MODE: NORMAL";
-
-  // Commit hash of the running build, so a flashed image can be identified on the watch itself.
-  const char *ver = TINTIN_METADATA.version_short;
-  const bool has_ver = (ver[0] != '\0');
-
-  // Forecast score since boot, pinned here because the session's "rmse ..." ring line scrolls out
-  // of the 14-line log on the next reconnect. rmse = forecast RMSE, cf = carry-forward baseline
-  // RMSE, both in tenths of mg/dL; n = scored forecasts; "rmse n0" before the first score. No line
-  // in a build without the forecast.
-  char score[48] = "";
-#ifdef CONFIG_MINIMED_PREDICTOR
-  uint32_t rmse_x10, cf_x10, n;
-  minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
-  if (n == 0) {
-    snprintf(score, sizeof(score), "rmse n0\n");
-  } else {
-    snprintf(score, sizeof(score), "rmse%lu.%lu cf%lu.%lu n%lu\n", (unsigned long)(rmse_x10 / 10),
-             (unsigned long)(rmse_x10 % 10), (unsigned long)(cf_x10 / 10),
-             (unsigned long)(cf_x10 % 10), (unsigned long)n);
-  }
-#endif
-
-  snprintf(log->buf, sizeof(log->buf), "%s%s%s\n%s%s", has_ver ? ver : "", has_ver ? " " : "", mode,
-           score, minimed_sake_get_log());
+  snprintf(log->buf, sizeof(log->buf), "%s", minimed_sake_get_log());
   text_layer_set_text(&log->text, log->buf);
 }
 
@@ -234,6 +209,28 @@ static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
   }
 }
 
+// The forecast's score since boot: rmse = forecast RMSE, cf = the carry-forward baseline's RMSE
+// (both mg/dL), n = scored forecasts.
+static void prv_stats_predictor(StatsWindow *w, int row) {
+#ifdef CONFIG_MINIMED_PREDICTOR
+  if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR)) {
+    prv_stats_row(w, row, "Predictor", "Off");
+    return;
+  }
+  uint32_t rmse_x10, cf_x10, n;
+  minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
+  if (n == 0) {
+    prv_stats_row(w, row, "Predictor", "no score yet");
+  } else {
+    prv_stats_row(w, row, "Predictor", "rmse %lu.%lu cf %lu.%lu n%lu",
+                  (unsigned long)(rmse_x10 / 10), (unsigned long)(rmse_x10 % 10),
+                  (unsigned long)(cf_x10 / 10), (unsigned long)(cf_x10 % 10), (unsigned long)n);
+  }
+#else
+  prv_stats_row(w, row, "Predictor", "not in this build");
+#endif
+}
+
 static void prv_stats_refresh(StatsWindow *w) {
   MinimedStatsView v;
   minimed_session_get_stats(&v);
@@ -285,17 +282,18 @@ static void prv_stats_refresh(StatsWindow *w) {
     prv_stats_row(w, 10, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
+  prv_stats_predictor(w, 11);
   if (d->ins_cov < 25) {
-    prv_stats_row(w, 11, "Carbs last 24h", "no data");
+    prv_stats_row(w, 12, "Carbs last 24h", "no data");
   } else {
     // Scaled up while less than a day of history is loaded.
-    prv_stats_row(w, 11, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
+    prv_stats_row(w, 12, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
                   (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
   }
   if (d->carbs_days == 0) {
-    prv_stats_row(w, 12, "Carbs average per day", "no data");
+    prv_stats_row(w, 13, "Carbs average per day", "no data");
   } else {
-    prv_stats_row(w, 12, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+    prv_stats_row(w, 13, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
                   (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
@@ -308,6 +306,9 @@ static void prv_stats_refresh(StatsWindow *w) {
     prv_stats_row(w, 1, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100), d->ins_cov < 100 ? "~" : "", buf);
   }
+  // The build that runs, so a flashed image can be identified on the watch itself.
+  const char *ver = TINTIN_METADATA.version_short;
+  prv_stats_row(w, 14, "Commit", "%s", ver[0] ? ver : "-");
   menu_layer_reload_data(&w->menu);
 }
 
@@ -490,6 +491,7 @@ typedef struct {
   uint8_t feature;                                   //!< nonzero: toggles this feature in place
   const char *(*subtitle)(MinimedSakeAppData *data); //!< NULL: no subtitle
   void (*select)(MinimedSakeAppData *data);
+  bool submenu; //!< opens a list of settings: drawn with an arrow
 } RootItem;
 
 static void prv_log_select(MinimedSakeAppData *data) {
@@ -539,7 +541,11 @@ static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
 static const char *prv_hypo_subtitle(MinimedSakeAppData *data) {
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR))
     return "Needs predictor";
-  return prv_item_on(&s_hypo_items[0]) ? "On" : "Off";
+  if (!prv_item_on(&s_hypo_items[0]))
+    return "Disabled";
+  snprintf(data->hypo_summary, sizeof(data->hypo_summary), "Active, at %u%%",
+           (unsigned)minimed_settings_get_hypo_treat_pct());
+  return data->hypo_summary;
 }
 
 static void prv_hypo_select(MinimedSakeAppData *data) {
@@ -559,12 +565,12 @@ static const RootItem s_root_items[] = {
   {"Log", 0, NULL, prv_log_select},
   {"Stats", 0, NULL, prv_stats_select},
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
-  {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select},
+  {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
   {"Sensor alert", MINIMED_FEATURE_SENSOR_ALERT},
   {"Tank alert", MINIMED_FEATURE_TANK_ALERT},
 #ifdef CONFIG_MINIMED_HYPO
-  {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select},
+  {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select, true},
 #endif
 #ifdef CONFIG_MINIMED_PREDICTOR
   {"Predictor", MINIMED_FEATURE_PREDICTOR},
@@ -576,6 +582,20 @@ static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *conte
   return ARRAY_LENGTH(s_root_items);
 }
 
+// A chevron at the right edge of a row that opens a list of settings.
+static void prv_draw_chevron(GContext *ctx, const Layer *cell) {
+  const GRect bounds = layer_get_bounds_by_value(cell);
+  const int16_t x = bounds.size.w - 12;
+  const int16_t y = bounds.size.h / 2;
+  graphics_context_set_stroke_color(
+      ctx, menu_cell_layer_is_highlighted(cell)
+               ? gcolor_legible_over(shell_prefs_get_theme_highlight_color())
+               : GColorBlack);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(x, y - 5), GPoint(x + 5, y));
+  graphics_draw_line(ctx, GPoint(x + 5, y), GPoint(x, y + 5));
+}
+
 static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const RootItem *item = &s_root_items[index->row];
   const char *subtitle = NULL;
@@ -585,6 +605,9 @@ static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
     subtitle = item->subtitle(context);
   }
   menu_cell_basic_draw(ctx, cell, item->title, subtitle, NULL);
+  if (item->submenu) {
+    prv_draw_chevron(ctx, cell);
+  }
 }
 
 static void prv_root_select(MenuLayer *menu, MenuIndex *index, void *context) {
