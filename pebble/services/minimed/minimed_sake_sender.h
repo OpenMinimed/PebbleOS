@@ -88,6 +88,10 @@ void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_
 //! next state push, and only to a watchface that announced CAP_HISTORY_EXPORT.
 void minimed_sake_sender_send_export_state(uint8_t state);
 
+//! False while another app is in front of the watchface that announced itself: the phone script
+//! that uploads the history runs only for the foreground watchface. True when none announced.
+bool minimed_sake_sender_export_host_in_front(void);
+
 //! Latest insulin-on-board for the watchface, e.g. "2.5" (pre-formatted display string, IU). The
 //! watchface adds the unit. Stored like the BG value, but does NOT advance the BG
 //! timestamp (IOB and BG arrive from separate pump reads). Safe to call from the BT host task.
