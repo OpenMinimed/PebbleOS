@@ -58,6 +58,11 @@ uint8_t minimed_settings_get_hypo_treat_pct(void);
 //! Persists only when the value changes. A value above 100 is ignored; 0 treats on every score.
 void minimed_settings_set_hypo_treat_pct(uint8_t pct);
 
+//! The unit of every glucose number the watch writes as text (the BG string, the hypo alert, the
+//! stats): false is mmol/L, the default, true is mg/dL. Persists only when the value changes.
+bool minimed_settings_get_unit_mgdl(void);
+void minimed_settings_set_unit_mgdl(bool mgdl);
+
 //! Persist the set-reminder start time and last notification date (YYYYMMDD).
 void minimed_settings_get_set_reminder(uint32_t *set_started_at, uint32_t *last_notification_day);
 void minimed_settings_set_set_reminder(uint32_t set_started_at, uint32_t last_notification_day);

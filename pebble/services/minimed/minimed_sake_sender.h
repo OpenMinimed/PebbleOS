@@ -88,6 +88,10 @@ void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_
 //! next state push, and only to a watchface that announced CAP_HISTORY_EXPORT.
 void minimed_sake_sender_send_export_state(uint8_t state);
 
+//! The unit of the glucose numbers (GLUCOSE_UNIT_*). Sent with the next state push, and only to a
+//! watchface that announced CAP_GLUCOSE_UNIT.
+void minimed_sake_sender_send_glucose_unit(uint8_t unit);
+
 //! False while another app is in front of the watchface that announced itself: the phone script
 //! that uploads the history runs only for the foreground watchface. True when none announced.
 bool minimed_sake_sender_export_host_in_front(void);

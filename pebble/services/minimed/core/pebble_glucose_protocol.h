@@ -67,6 +67,16 @@
                                // export stands, for a sync icon. Sent with the state keys, only to a
                                // watchface that announces CAP_HISTORY_EXPORT.
 
+#define KEY_GLUCOSE_UNIT 1012  // uint8 (sender -> watchface), GLUCOSE_UNIT_* below: the unit of the
+                               // numbers the sender writes as text (KEY_BG_STRING), so the
+                               // watchface writes its own the same way. Sent with the state keys,
+                               // only to a watchface that announces CAP_GLUCOSE_UNIT. Without it
+                               // the numbers are mmol/L. The graph and prediction stay mg/dL.
+
+// Values of KEY_GLUCOSE_UNIT.
+#define GLUCOSE_UNIT_MMOL 0 // mmol/L, one decimal: "5.3"
+#define GLUCOSE_UNIT_MGDL 1 // mg/dL, a whole number: "96"
+
 // Values of KEY_EXPORT_STATE.
 #define EXPORT_STATE_SYNCED 0  // the server has every record of the pump: show nothing
 #define EXPORT_STATE_SYNCING 1 // records are on their way
@@ -94,6 +104,7 @@
 #define CAP_PUMP_LINK_STATE 0x100000 // watchface understands KEY_PUMP_LINK_STATE
 #define CAP_BG_ENTRIES 0x200000      // watchface understands KEY_BG_ENTRY_LIST
 #define CAP_HISTORY_EXPORT 0x400000  // watchface forwards KEY_EXPORT_BATCH and sends KEY_EXPORT_CURSOR
+#define CAP_GLUCOSE_UNIT 0x800000    // watchface understands KEY_GLUCOSE_UNIT
 
 // Trend arrow indices
 #define TREND_UNKNOWN 0

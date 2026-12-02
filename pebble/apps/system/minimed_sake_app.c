@@ -14,6 +14,7 @@
 #include "applib/ui/ui.h"
 #include <pbl/kernel/malloc.h>
 #include <applib/app_malloc.h>
+#include "minimed_glucose_format.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
 #include "pbl/util/size.h"
@@ -244,14 +245,16 @@ static void prv_stats_refresh(StatsWindow *w) {
     prv_stats_row(w, 5, "Average", "no data");
     prv_stats_row(w, 6, "CV", "no data");
   } else {
-    // mmol/L to one decimal, with the pump's own constant (see the session's CGM display).
-    const int32_t tenths = ((int32_t)d->mean_mgdl * 100000 + 90091) / 180182;
+    char mean[12];
+    minimed_glucose_format(mean, sizeof(mean), (int32_t)d->mean_mgdl,
+                           minimed_settings_get_unit_mgdl());
     const unsigned under = (unsigned)((d->low_x10 + 5) / 10);
     const unsigned over = (unsigned)((d->high_x10 + 5) / 10);
     // One row, three lines: prv_stats_draw_row gives it the room.
     prv_stats_row(w, 4, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
                   under + over > 100 ? 0 : 100 - under - over, under, over);
-    prv_stats_row(w, 5, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
+    prv_stats_row(w, 5, "Average", "%s %s", mean,
+                  minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L");
     prv_stats_row(w, 6, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
   }
   prv_stats_pct(buf, sizeof(buf), v.gst_batt_pct);
@@ -553,6 +556,14 @@ static void prv_hypo_select(MinimedSakeAppData *data) {
 }
 #endif
 
+static const char *prv_unit_subtitle(MinimedSakeAppData *data) {
+  return minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L";
+}
+
+static void prv_unit_select(MinimedSakeAppData *data) {
+  minimed_settings_set_unit_mgdl(!minimed_settings_get_unit_mgdl());
+}
+
 static void prv_forget_select(MinimedSakeAppData *data) {
   prv_forget_push();
 }
@@ -565,6 +576,7 @@ static const RootItem s_root_items[] = {
   {"Log", 0, NULL, prv_log_select},
   {"Stats", 0, NULL, prv_stats_select},
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
+  {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
   {"Sensor alert", MINIMED_FEATURE_SENSOR_ALERT},
