@@ -65,6 +65,11 @@ void minimed_sake_set_pred_score(uint32_t rmse_x10, uint32_t cf_x10, uint32_t co
 //! Copy out the values from the latest minimed_sake_set_pred_score call.
 void minimed_sake_get_pred_score(uint32_t *rmse_x10, uint32_t *cf_x10, uint32_t *count);
 
+//! When the first forecast comes due for scoring (UTC seconds), 0 if none waits. For the stats
+//! row that says how long until the first score.
+void minimed_sake_set_pred_first_due(uint32_t due);
+uint32_t minimed_sake_get_pred_first_due(void);
+
 //! Implemented in the BT layer (advert.c): drop the active pump/phone link if any, so advertising
 //! restarts under the current mode. Declared here so the core toggle can call it.
 void minimed_sake_force_readvertise(void);

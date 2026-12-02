@@ -41,6 +41,12 @@ static bool prv_enabled(void) {
   return minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR);
 }
 
+// The time the first forecast comes due, for the app's stats row, until one has been scored.
+static void prv_publish_first_due(void) {
+  minimed_sake_set_pred_first_due(
+      (s_pred_score.count == 0 && s_pred_score.pending) ? s_pred_score.due[0] : 0);
+}
+
 // Predict 30 minutes ahead from the newest reading and hand the result to the watchface. A reading
 // that cannot be predicted (switched off, stale, or the predictor not primed) clears the last
 // prediction.
@@ -69,6 +75,7 @@ static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
              (p.ins_cu % 100) / 10, p.carb_g, p.hour);
     minimed_sake_log(line);
     minimed_predict_score_note(&s_pred_score, now, pred, mgdl);
+    prv_publish_first_due();
     minimed_sake_sender_send_prediction(true, pred);
     minimed_hypo_check(minimed_predict_last_window(), bg_str);
   } else {
@@ -84,6 +91,7 @@ static void prv_score(uint32_t ts, int32_t mgdl) {
   const uint32_t b = minimed_predict_score_rmse_x10(&s_pred_score, true);
   // Same numbers for the app's pinned score line: its own ring line scrolls away on a reconnect.
   minimed_sake_set_pred_score(r, b, s_pred_score.count);
+  prv_publish_first_due();
   if (scored) {
     PBL_LOG_INFO(
         "minimed: predict score n=%lu err=%+ld rmse=%lu.%lu carry-forward=%lu.%lu mg/dL "
