@@ -105,6 +105,7 @@ static bool s_hypo_valid;     // false = not in the falling-low regime the hypo 
 static uint8_t s_hypo_pct;    // treat-or-wait score, 0-100; only meaningful if s_hypo_valid
 static uint8_t s_hypo_p_low;  // P(nadir < 70), 0-100; the watchface's displayed confidence number
 static uint8_t s_export_state; // EXPORT_STATE_*, for the watchface's sync icon
+static uint8_t s_glucose_unit; // GLUCOSE_UNIT_*
 
 // Every meal still inside the graph window, not just the newest -- KEY_MEAL_LIST. Kept sorted
 // oldest-first by timestamp so eviction (dropping the globally oldest once full) and picking the
@@ -442,6 +443,10 @@ static void prv_push_bg_cb(void *unused) {
   }
   if (have_bg && s_pred_valid && (caps & CAP_PREDICTION)) {
     res |= dict_write_uint16(&iter, KEY_PREDICTED_BG, s_pred_mgdl);
+    n++;
+  }
+  if (caps & CAP_GLUCOSE_UNIT) {
+    res |= dict_write_uint8(&iter, KEY_GLUCOSE_UNIT, s_glucose_unit);
     n++;
   }
   // Like the link state, a real value from boot: not gated on have_bg.
@@ -923,6 +928,14 @@ void minimed_sake_sender_send_export_state(uint8_t state) {
     return;
   }
   s_export_state = state;
+  s_dirty = true;
+}
+
+void minimed_sake_sender_send_glucose_unit(uint8_t unit) {
+  if (s_glucose_unit == unit) {
+    return;
+  }
+  s_glucose_unit = unit;
   s_dirty = true;
 }
 

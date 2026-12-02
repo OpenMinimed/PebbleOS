@@ -5,6 +5,7 @@
 #include "minimed_hypo_check.h"
 
 #include <pbl/kernel/time.h>
+#include "minimed_glucose_format.h"
 #include "minimed_hypo.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -34,11 +35,9 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 static bool s_hypo_alert_armed = true;
 static uint32_t s_hypo_alert_last;
 
-// mg/dL -> "N.N" mmol/L, rounded the way the pump displays it (see minimed_session.c).
-static void prv_mmol_str(char *out, size_t n, float mgdl) {
-  const int32_t m = (int32_t)(mgdl + 0.5f);
-  const int32_t tenths = (m * 100000 + 90091) / 180182;
-  snprintf(out, n, "%ld.%ld", (long)(tenths / 10), (long)(tenths % 10));
+// mg/dL as text in the unit of the setting, rounded the way the pump displays it.
+static void prv_glucose_str(char *out, size_t n, float mgdl) {
+  minimed_glucose_format(out, n, (int32_t)(mgdl + 0.5f), minimed_settings_get_unit_mgdl());
 }
 
 static void prv_hypo_alert(const MinimedHypoPrediction *h, int32_t treat_pct, bool early,
@@ -56,16 +55,17 @@ static void prv_hypo_alert(const MinimedHypoPrediction *h, int32_t treat_pct, bo
   s_hypo_alert_armed = false;
   s_hypo_alert_last = now;
   char nadir[16], nadir_treated[16];
-  prv_mmol_str(nadir, sizeof(nadir), h->nadir_untreated);
-  prv_mmol_str(nadir_treated, sizeof(nadir_treated), h->nadir_treated);
+  prv_glucose_str(nadir, sizeof(nadir), h->nadir_untreated);
+  prv_glucose_str(nadir_treated, sizeof(nadir_treated), h->nadir_treated);
   char body[160];
   snprintf(body, sizeof(body),
            "%sTreat %ld%%, low chance %d%% (severe %d%%)\n"
            "Lowest %s in the next hour, %s if treated\n"
-           "~%ld min below 3.9\nNow %s",
+           "~%ld min below %s\nNow %s",
            early ? "Falling fast. " : "", (long)treat_pct, (int)(h->p_low * 100.0f + 0.5f),
            (int)(h->p_severe * 100.0f + 0.5f), nadir, nadir_treated,
-           (long)(h->mins_untreated + 0.5f), bg_str[0] != '\0' ? bg_str : "---");
+           (long)(h->mins_untreated + 0.5f), minimed_settings_get_unit_mgdl() ? "70" : "3.9",
+           bg_str[0] != '\0' ? bg_str : "---");
   minimed_sake_log("hypo alert (model)");
   PBL_LOG_INFO("minimed: hypo alert shown: treat=%ld pct%s", (long)treat_pct,
                early ? " (early fast-fall)" : "");

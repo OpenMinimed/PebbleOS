@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "minimed_glucose_format.h"
 #include "minimed_stats.h"
 #include <time.h>
 
@@ -1163,6 +1164,24 @@ static void section_export(void) {
             hi == 0xFFFFFFFCu);
 }
 
+static void section_glucose_format(void) {
+  printf("--- glucose format ---\n");
+  char out[12];
+  minimed_glucose_format(out, sizeof(out), 96, false);
+  check("glucose format: 96 mg/dL is 5.3 mmol/L", strcmp(out, "5.3") == 0);
+  minimed_glucose_format(out, sizeof(out), 100, false);
+  check("glucose format: 100 mg/dL is 5.5 like the pump, not 5.6", strcmp(out, "5.5") == 0);
+  minimed_glucose_format(out, sizeof(out), 70, false);
+  check("glucose format: 70 mg/dL is 3.9 mmol/L", strcmp(out, "3.9") == 0);
+  minimed_glucose_format(out, sizeof(out), 400, false);
+  check("glucose format: a high value keeps its tens", strcmp(out, "22.2") == 0);
+  minimed_glucose_format(out, sizeof(out), 96, true);
+  check("glucose format: mg/dL is a whole number", strcmp(out, "96") == 0);
+  minimed_glucose_format(out, sizeof(out), 54, true);
+  check("glucose format: a low mg/dL value", strcmp(out, "54") == 0);
+  check("glucose format: tenths of mmol/L", minimed_glucose_mmol_tenths(180) == 100);
+}
+
 static void section_status(void) {
   printf("--- pump status ---\n");
   char out[20];
@@ -2049,6 +2068,7 @@ int main(void) {
   section_graph();
   section_backfill();
   section_idd_flags();
+  section_glucose_format();
   section_status();
   section_set_reminder();
   section_sensor_reminder();
