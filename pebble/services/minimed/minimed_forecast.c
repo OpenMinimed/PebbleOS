@@ -8,8 +8,10 @@
 
 #include "minimed_forecast.h"
 
+#include "kernel/event_loop.h"
 #include <pbl/kernel/time.h>
 #include <pbl/services/time.h>
+#include <pbl/settings/settings.h>
 #include "minimed_hypo_check.h"
 #include "minimed_predict.h"
 #include "minimed_sake_sender.h"
@@ -29,6 +31,84 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 static MinimedPredictState s_pred;
 static MinimedPredictScore s_pred_score;
 static bool s_pred_ready;
+
+// The running score survives a reboot: its three sums are kept in a small file of their own (the
+// pairing file has a 256-byte budget), written every PRED_SAVE_EVERY scored forecasts so a day
+// costs about 48 writes, and at once on a reset.
+#define PRED_FILE       "/minimedpred"
+#define PRED_FILE_SIZE  64
+#define PRED_SAVE_EVERY 6
+static const char s_score_key[] = "score";
+
+typedef struct {
+  uint32_t count;
+  uint64_t sse;
+  uint64_t sse_base;
+} PredScoreSaved;
+
+static PredScoreSaved s_saved; // written here, read by the launcher task's callback
+static uint8_t s_scored_since_save;
+// The menu asks for a reset from the app task; the MiniMed task, which owns the score, does it.
+static volatile uint32_t s_reset_requested;
+static uint32_t s_reset_done;
+
+static void prv_save_cb(void *unused) {
+  const PredScoreSaved snap = s_saved;
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, PRED_FILE, PRED_FILE_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: score persist open fail");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_score_key, sizeof(s_score_key), &snap, sizeof(snap)) != 0) {
+    PBL_LOG_WRN("minimed: score persist set fail");
+  }
+  pbl_settings_close(&fd);
+}
+
+static void prv_save(void) {
+  s_saved = (PredScoreSaved){s_pred_score.count, s_pred_score.sse, s_pred_score.sse_base};
+  s_scored_since_save = 0;
+  launcher_task_add_callback(prv_save_cb, NULL);
+}
+
+static void prv_publish_score(void) {
+  minimed_sake_set_pred_score(minimed_predict_score_rmse_x10(&s_pred_score, false),
+                              minimed_predict_score_rmse_x10(&s_pred_score, true),
+                              s_pred_score.count);
+}
+
+void minimed_forecast_init(void) {
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, PRED_FILE, PRED_FILE_SIZE) != 0) {
+    return;
+  }
+  PredScoreSaved snap;
+  if (pbl_settings_get(&fd, s_score_key, sizeof(s_score_key), &snap, sizeof(snap)) == 0) {
+    s_pred_score.count = snap.count;
+    s_pred_score.sse = snap.sse;
+    s_pred_score.sse_base = snap.sse_base;
+    prv_publish_score();
+  }
+  pbl_settings_close(&fd);
+}
+
+void minimed_forecast_reset_score(void) {
+  s_reset_requested++;
+  // The menu shows zeros at once; the MiniMed task clears the sums at its next call.
+  minimed_sake_set_pred_score(0, 0, 0);
+}
+
+// Clear the sums, keep the forecasts still waiting for their reading.
+static void prv_apply_reset(void) {
+  if (s_reset_requested == s_reset_done) {
+    return;
+  }
+  s_reset_done = s_reset_requested;
+  s_pred_score.count = 0;
+  s_pred_score.sse = 0;
+  s_pred_score.sse_base = 0;
+  prv_save();
+}
 
 // Local-time offset of the watch, seconds east of UTC.
 static int32_t prv_gmt_offset(uint32_t now) {
@@ -86,7 +166,11 @@ static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
 // Score the forecast that came due with this reading.
 static void prv_score(uint32_t ts, int32_t mgdl) {
   int32_t err = 0;
+  prv_apply_reset();
   const bool scored = minimed_predict_score_actual(&s_pred_score, ts, mgdl, &err);
+  if (scored && ++s_scored_since_save >= PRED_SAVE_EVERY) {
+    prv_save();
+  }
   const uint32_t r = minimed_predict_score_rmse_x10(&s_pred_score, false);
   const uint32_t b = minimed_predict_score_rmse_x10(&s_pred_score, true);
   // Same numbers for the app's pinned score line: its own ring line scrolls away on a reconnect.
