@@ -2867,6 +2867,7 @@ static void prv_gatt_done(const MinimedEvent *e) {
 
 void minimed_session_init(void) {
   minimed_settings_init();
+  minimed_forecast_init();
   uint32_t set_started_at, last_notification_day;
   minimed_settings_get_set_reminder(&set_started_at, &last_notification_day);
   minimed_set_reminder_init(&s_set_reminder, set_started_at, last_notification_day);
