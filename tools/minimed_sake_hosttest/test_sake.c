@@ -1122,6 +1122,18 @@ static void section_export(void) {
     check("export state: nothing missing keeps the count at zero", st.stall_ticks == 0);
     minimed_export_set_cursor(&st, 500);
     minimed_export_state(&st, 520, t0 + 500);
+    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS; i++) {
+      minimed_export_tick(&st, 520);
+    }
+    minimed_export_pause(&st);
+    check("export state: a pause clears the stall count",
+          st.stall_ticks == 0 &&
+              minimed_export_state(&st, 520, t0 + 600) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a pause starts the grace period again",
+          minimed_export_state(&st, 520, t0 + 600 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+              MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 500);
+    minimed_export_state(&st, 520, t0 + 500);
     check("export state: a clock that went back restarts the grace period",
           minimed_export_state(&st, 520, t0 + 100) == MINIMED_EXPORT_STATE_SYNCED);
   }

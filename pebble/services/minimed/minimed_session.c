@@ -1068,6 +1068,12 @@ static uint8_t s_export_nocursor_count;
 // it is called wherever the pump's head or the server's cursor can have moved, and once a minute
 // (the grace period for a slow link is only noticed at the next call).
 static void prv_export_state_publish(void) {
+  if (!minimed_sake_sender_export_host_in_front()) {
+    // The upload runs with the watchface only: no stall, and nothing to show until it is back.
+    minimed_export_pause(&s_export);
+    minimed_sake_sender_send_export_state(MINIMED_EXPORT_STATE_SYNCED);
+    return;
+  }
   minimed_sake_sender_send_export_state(
       minimed_export_state(&s_export, s_annunc_have ? s_annunc_seq : 0, (uint32_t)pbl_realtime()));
 }
@@ -1145,6 +1151,10 @@ static void prv_export_summary(void) {
   }
   s_export_nocursor_count = 0;
   if (!s_annunc_have) {
+    return;
+  }
+  if (!minimed_sake_sender_export_host_in_front()) {
+    minimed_sake_log_evt("sync paused, other app");
     return;
   }
   const uint32_t srv = s_export_srv_seq;

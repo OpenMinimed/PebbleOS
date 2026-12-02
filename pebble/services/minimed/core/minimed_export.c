@@ -133,6 +133,12 @@ void minimed_export_tick(MinimedExport *e, uint32_t newest) {
   e->tick_seq = e->server_seq;
 }
 
+void minimed_export_pause(MinimedExport *e) {
+  e->stall_ticks = 0;
+  e->lag_since = 0;
+  e->tick_seq = e->server_seq;
+}
+
 uint8_t minimed_export_state(MinimedExport *e, uint32_t newest, uint32_t now) {
   if (!e->have_cursor || newest == 0 || e->server_seq >= newest) {
     e->lag_since = 0;

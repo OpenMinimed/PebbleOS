@@ -101,6 +101,10 @@ void minimed_export_abort(MinimedExport *e);
 //! Once a minute, with the pump's newest sequence number (0 if not known yet): counts the ticks
 //! in which the server lacked records and its answer did not move.
 void minimed_export_tick(MinimedExport *e, uint32_t newest);
+//! The export cannot run now (another app is in front of the watchface, so the phone script is
+//! stopped). Forgets the stall count and the grace period, so the pause is not held against the
+//! server and both start again when the watchface is back.
+void minimed_export_pause(MinimedExport *e);
 //! The export's state for the watchface (MINIMED_EXPORT_STATE_*), at time `now` (seconds, any
 //! clock that does not go back). SYNCED while there is no cursor or the pump's head is not known:
 //! nothing can be said then, and a watch with no history export set up looks the same. SYNCED

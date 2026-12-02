@@ -926,6 +926,14 @@ void minimed_sake_sender_send_export_state(uint8_t state) {
   s_dirty = true;
 }
 
+bool minimed_sake_sender_export_host_in_front(void) {
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT)) {
+    return true;
+  }
+  const PebbleProcessMd *fg = app_manager_get_current_app_md();
+  return fg && uuid_equal(&fg->uuid, &s_target_uuid);
+}
+
 void minimed_sake_sender_send_trend_arrow(bool valid, uint8_t trend) {
   // Same lock-free discipline as send_bg/send_iob/send_status.
   if (s_trend_valid == valid && s_trend_arrow == trend) {
