@@ -577,7 +577,6 @@ static void prv_stats_select(MinimedSakeAppData *data) {
 }
 
 static const RootItem s_root_items[] = {
-  {"Log", 0, NULL, prv_log_select},
   {"Stats", 0, NULL, prv_stats_select},
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
@@ -591,6 +590,7 @@ static const RootItem s_root_items[] = {
 #ifdef CONFIG_MINIMED_PREDICTOR
   {"Predictor", MINIMED_FEATURE_PREDICTOR},
 #endif
+  {"Log", 0, NULL, prv_log_select},
   {"Forget pump", 0, NULL, prv_forget_select},
 };
 
