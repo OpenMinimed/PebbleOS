@@ -23,6 +23,7 @@
 #include "minimed_iob.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
+#include "minimed_glucose_format.h"
 #include "minimed_stats.h"
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
@@ -600,7 +601,7 @@ static void prv_parse_and_show(void) {
   // GlucoseFormat picked this constant specifically so the rounded value matches the Medtronic
   // pump's own display (differs at rounding boundaries, e.g. 100 mg/dL -> 5.5, not 5.6). Scaled
   // integer math (no float printf on the watch); +90091 = 180182/2 for round-half-up.
-  int32_t tenths = (mgdl * 100000 + 90091) / 180182;
+  const int32_t tenths = minimed_glucose_mmol_tenths(mgdl);
 
   if (is_new) {
     const uint32_t prev_ts = s_reading_ts;
@@ -642,8 +643,9 @@ static void prv_parse_and_show(void) {
     PBL_LOG_DBG("minimed: %s", line); // a re-polled reading: the sync summary shows liveness
   }
 
-  snprintf(s_last_bg_str, sizeof(s_last_bg_str), "%ld.%ld", (long)(tenths / 10),
-           (long)(tenths % 10));
+  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
+  minimed_glucose_format(s_last_bg_str, sizeof(s_last_bg_str), mgdl, unit_mgdl);
+  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
   // Forward to the watchface (no-op if it isn't running). Timestamped when the reading first
   // appeared, not now, so the watchface's "N min ago" reflects the sensor, not our poll.
   minimed_sake_sender_send_bg(s_last_bg_str, s_reading_ts);
@@ -1655,8 +1657,25 @@ static void prv_tank_alert_if_due(uint32_t now) {
   minimed_sake_log_evt("tank alert");
 }
 
+// The unit is a setting of the MiniMed app: when it changed, the reading on show is written
+// again in the new one. Checked every minute, so a change shows within that.
+static void prv_unit_refresh(void) {
+  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
+  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
+  if (s_reading_mgdl <= 0 || s_last_bg_str[0] < '0' || s_last_bg_str[0] > '9') {
+    return; // no number on show ("LO", "HI", "---" or nothing yet)
+  }
+  char text[sizeof(s_last_bg_str)];
+  minimed_glucose_format(text, sizeof(text), s_reading_mgdl, unit_mgdl);
+  if (strcmp(text, s_last_bg_str) != 0) {
+    memcpy(s_last_bg_str, text, sizeof(s_last_bg_str));
+    minimed_sake_sender_send_bg(s_last_bg_str, s_reading_ts);
+  }
+}
+
 static void prv_reminder_timer(void) {
   const uint32_t now = (uint32_t)pbl_realtime();
+  prv_unit_refresh();
   prv_sensor_reminder_notify_if_due(now);
   prv_tank_alert_if_due(now);
 #ifdef CONFIG_MINIMED_EXPORT
