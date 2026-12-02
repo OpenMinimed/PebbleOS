@@ -33,11 +33,11 @@ static MinimedPredictScore s_pred_score;
 static bool s_pred_ready;
 
 // The running score survives a reboot: its three sums are kept in a small file of their own (the
-// pairing file has a 256-byte budget), written every PRED_SAVE_EVERY scored forecasts so a day
-// costs about 48 writes, and at once on a reset.
+// pairing file has a 256-byte budget), written every PRED_SAVE_EVERY scored forecasts (one every
+// 5 minutes while the readings flow) so a day costs about 24 writes, and at once on a reset.
 #define PRED_FILE       "/minimedpred"
 #define PRED_FILE_SIZE  64
-#define PRED_SAVE_EVERY 6
+#define PRED_SAVE_EVERY 12
 static const char s_score_key[] = "score";
 
 typedef struct {
