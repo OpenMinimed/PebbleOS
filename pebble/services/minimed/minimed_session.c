@@ -2946,6 +2946,8 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   out->reservoir_mu = MINIMED_STATS_UNKNOWN_MIN;
   out->tank_min = MINIMED_STATS_UNKNOWN_MIN;
   out->server_sync_age_s = MINIMED_STATS_UNKNOWN_AGE;
+  const uint32_t first_due = minimed_sake_get_pred_first_due();
+  out->pred_first_min = first_due > now ? (int32_t)((first_due - now + 59) / 60) : 0;
 #ifdef CONFIG_MINIMED_EXPORT
   const uint32_t answered = s_export_answer_utc;
   if (answered != 0) {
