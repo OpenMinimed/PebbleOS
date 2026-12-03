@@ -18,6 +18,16 @@ config MINIMED_HYPO
       alert past the treat threshold. Reads the forecast's 4-hour window. About 20 KB of flash,
       most of it model weights.
 
+config MINIMED_MEAL
+    bool "MiniMed meal detector"
+    depends on MINIMED_PREDICTOR
+    default y
+    help
+      Score the glucose trace for the start of a meal nobody has bolused for, and pop up an alert
+      when the score passes its threshold. Reads the forecast's 4-hour window. About 3 KB of
+      flash, most of it the model's weights. The alert is off until it is switched on in the
+      MiniMed app's menu.
+
 config MINIMED_EXPORT
     bool "MiniMed history export"
     depends on MINIMED_SAKE

@@ -13,6 +13,7 @@
 #include <pbl/services/time.h>
 #include <pbl/settings/settings.h>
 #include "minimed_hypo_check.h"
+#include "minimed_meal_check.h"
 #include "minimed_predict.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -158,6 +159,7 @@ static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
     prv_publish_first_due();
     minimed_sake_sender_send_prediction(true, pred);
     minimed_hypo_check(minimed_predict_last_window(), bg_str);
+    minimed_meal_check(minimed_predict_last_window(), p.bg_cells, bg_str);
   } else {
     minimed_sake_sender_send_prediction(false, 0);
   }
