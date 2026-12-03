@@ -1260,7 +1260,7 @@ static void prv_annunc_record_done(void) {
   if (prv_annunc_already_notified(a.id))
     return;
 
-  char name[28];
+  char name[32];
   const char *known = minimed_annunciation_name(a.type);
   if (known != NULL) {
     snprintf(name, sizeof(name), "%s", known);
@@ -1272,7 +1272,7 @@ static void prv_annunc_record_done(void) {
   // "Alert before low (4.2)" -- BG is at most one 5-min cycle old, and the CGM read dispatches
   // before this one on the same push, so on a fresh alert it is usually seconds old. Every other
   // alert just shows its name; the BG isn't relevant to e.g. a reservoir or battery alert.
-  char body[48];
+  char body[52];
   if (s_last_bg_str[0] != '\0' && minimed_annunciation_shows_bg(a.type)) {
     snprintf(body, sizeof(body), "%s (%s)", name, s_last_bg_str);
   } else {
