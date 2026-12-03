@@ -126,9 +126,9 @@ inside them are relative to the repository root:
 - `origin` = OpenMinimed/PebbleOS; `dev/v4.47.3` is the main branch. Features branch off it and
   are merged back with `git merge --no-ff --signoff`, so each merge leaves a merge commit (no
   fast-forward). Delete a feature branch once it is merged.
-- Other branches: `dev/v4.41.1` is the old line from before the 4.47 rebuild, kept for reference.
-  `asterix/flash-opt` holds the Pebble 2 Duo flash-size work (LTO) and is not merged. `snapshot`
-  and `ins-act` are old work-in-progress branches.
+- Other branches: `asterix/flash-opt` holds the Pebble 2 Duo flash-size work (LTO) and is not
+  merged. `feature/ins-act` is the unmerged insulin-activity work. `archive-rebase-4.47-wip` is
+  the unfinished first try of the 4.47 rebase: 125 commits found nowhere else.
 - `upstream` = coredevices/PebbleOS. Generic fixes (not MiniMed specific) go in their own
   commits so they can be sent upstream.
 - When a rebase shows that you and another contributor fixed the same bug, keep theirs unless it
@@ -136,7 +136,8 @@ inside them are relative to the repository root:
 - New files carry `SPDX-FileCopyrightText: <year> <your name>`. When substantially rewriting
   someone else's file, add your line under theirs; never replace it.
 - The pre-rebuild fork head is kept as the tag `archive/pre-rebuild-v4.41.0`, alongside the
-  archived branches `origin/archive-v4.36.2` and `origin/archive-v4.24.0`. Build hashes in
+  archived branches `origin/archive-v4.41.1` (the old `dev/v4.41.1`, the line from before the
+  4.47 rebuild), `origin/archive-v4.36.2` and `origin/archive-v4.24.0`. Build hashes in
   `.agents/VERSIONS.md` and `.agents/PROGRESS.md` from before the 2026-10 rebuild resolve against
   those, not against the current tree.
 
