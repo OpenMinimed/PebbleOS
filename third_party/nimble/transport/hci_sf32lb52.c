@@ -12,6 +12,7 @@
 #include <pbl/kernel/barrier.h>
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/irq.h>
+#include <pbl/kernel/mutex.h>
 #include <pbl/kernel/sem.h>
 #include <pbl/kernel/thread.h>
 #include <pbl/kernel/time.h>
@@ -91,6 +92,9 @@ static PBL_SEM_DEFINE(s_hci_data_ready, 0, 1);
  */
 static PBL_SEM_DEFINE(s_acl_pool_avail, 0, 1);
 static struct hci_h4_sm s_hci_h4sm;
+
+// Keeps the pieces of one H4 packet together: commands and ACL data are sent from different threads
+static PBL_MUTEX_DEFINE(s_tx_mutex);
 
 static bool s_open;
 // Written data the LCPU has yet to take; sleep is blocked meanwhile
@@ -537,19 +541,16 @@ void ble_transport_ll_deinit(void) {
 static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
   int ret;
 
+  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+
   ret = prv_write(&h4_type, 1U);
-  if (ret != 0) {
-    return ret;
-  }
-
-  for (struct os_mbuf *x = om; x != NULL; x = SLIST_NEXT(x, om_next)) {
+  for (struct os_mbuf *x = om; ret == 0 && x != NULL; x = SLIST_NEXT(x, om_next)) {
     ret = prv_write(x->om_data, x->om_len);
-    if (ret != 0) {
-      return ret;
-    }
   }
 
-  return 0;
+  pbl_mutex_unlock(&s_tx_mutex);
+
+  return ret;
 }
 
 /* APIs to be implemented by HS/LL side of transports */
@@ -560,10 +561,14 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
 
   prv_hci_trace(HCI_H4_CMD, (uint8_t *)cmd, sizeof(*cmd) + cmd->length, H4TL_PACKET_HOST);
 
+  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+
   ret = prv_write(&h4_cmd, 1U);
   if (ret == 0) {
     ret = prv_write(cmd, sizeof(*cmd) + cmd->length);
   }
+
+  pbl_mutex_unlock(&s_tx_mutex);
 
   ble_transport_free(buf);
 
