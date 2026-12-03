@@ -37,7 +37,7 @@ static bool s_pred_ready;
 // pairing file has a 256-byte budget), written every PRED_SAVE_EVERY scored forecasts (one every
 // 5 minutes while the readings flow) so a day costs about 24 writes, and at once on a reset.
 #define PRED_FILE       "/minimedpred"
-#define PRED_FILE_SIZE  64
+#define PRED_FILE_SIZE  128 // twice the record: an overwrite holds the old and the new one
 #define PRED_SAVE_EVERY 12
 static const char s_score_key[] = "score";
 
