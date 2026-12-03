@@ -157,7 +157,7 @@ inside them are relative to the repository root:
   reconfigures, so a Kconfig change needs no flag.
 - Outputs `build/minimed-<board>-<describe><-desc>[_slotN].pbz` (`<board>` is `asterix`, `pt2` for
   obelix, or `getafix`), archives the matching `build/elfs/...elf` per slot and the
-  `build/...loghash.json`. Keep those: coredumps and flash logs from that build can only be
+  `build/...loghash.json` (one per slot on obelix and getafix: the dicts differ). Keep those: coredumps and flash logs from that build can only be
   decoded with them.
 - `obelix` and `getafix` must be release builds from a release-form tag, one bundle per slot; the
   script moves `RELEASE_TAG` (default `v4.47.9`) to HEAD, then verifies release band 0x01 and a

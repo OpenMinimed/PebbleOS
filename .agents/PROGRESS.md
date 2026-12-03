@@ -220,7 +220,8 @@ Details worth knowing:
 - **The dict is per build.** Log lines are stored hashed and the hashes change every build, so an
   older generation needs that firmware's dictionary. `minimed-build.sh` now archives one next to each
   `.pbz` as `minimed-<board>-<describe>-<desc>.loghash.json` (`<describe>` = `git describe --dirty
-  --always` for that build); pass it with `--dict`. Without the right dict the lines come back as
+  --always` for that build; `_slot0` / `_slot1` before `.loghash` on obelix and getafix, because the
+  two slots' dicts differ: use the one of the slot that ran); pass it with `--dict`. Without the right dict the lines come back as
   raw `NL:xxxx`.
 - Requires **Developer Connection** enabled in the Pebble app, and a live phone session — NORMAL or
   DUAL, no toggle needed since v62. Re-pairing
