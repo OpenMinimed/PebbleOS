@@ -285,11 +285,12 @@ outside the reserved ranges.
     task watchdog), its event queue and timers.
   - `minimed_session.c`: the pump session (exchange serialiser, setup chain, backfill, alerts,
     reminders). Event-driven; never calls NimBLE.
-  - `minimed_forecast.c` and `minimed_hypo_check.c`: the 30-minute forecast and the hypo model,
-    fed by the session. Each can be compiled out (`CONFIG_MINIMED_PREDICTOR`,
-    `CONFIG_MINIMED_HYPO`, in `pebble/services/minimed/Kconfig`); the session then calls empty
+  - `minimed_forecast.c`, `minimed_hypo_check.c` and `minimed_meal_check.c`: the 30-minute forecast,
+    the hypo model and the meal detector, fed by the session. Each can be compiled out
+    (`CONFIG_MINIMED_PREDICTOR`, `CONFIG_MINIMED_HYPO`, `CONFIG_MINIMED_MEAL`, in
+    `pebble/services/minimed/Kconfig`); the session then calls empty
     inline stand-ins from their headers. Total IOB's basal part (`core/minimed_basal_iob.c`) does
-    not depend on either.
+    not depend on any of them.
   - `minimed_transport.h`: GATT client ops on named characteristics, results posted as events.
     Mirrors the SDK's `ble_client_*` API on purpose.
   - `minimed_sake_sender.c`: the watchface sink (loopback CommSession, one push per completed op).
