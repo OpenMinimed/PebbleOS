@@ -13,7 +13,8 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 // Shares the pump-pairing settings file (minimed_sake_service.c) rather than opening a second one
 // -- this is one more small key in the same 256-byte budget, not a reason to pay for another file.
 #define MINIMED_SETTINGS_FILE     "/minimedsake"
-#define MINIMED_SETTINGS_MAX_SIZE 256
+// An overwrite needs room for the old and the new record, so the file must hold twice its data.
+#define MINIMED_SETTINGS_MAX_SIZE 512
 static const char s_alerts_key[] = "alerts";
 // Features are stored as the mask of those switched off, so a feature added later defaults on.
 // The older "features" key held the enabled mask with only MINIMED_FEATURE_HYPO; it is read once
