@@ -92,17 +92,24 @@ static void prv_clear_carb_h(void *ctx, uint32_t i) {
   ((MinimedStats *)ctx)->carb_h[i] = 0;
 }
 
-void minimed_stats_add_carbs(MinimedStats *st, uint32_t ts, uint16_t grams) {
+void minimed_stats_add_carbs_window(MinimedStats *st, uint32_t ts, uint16_t grams) {
   if (grams == 0) {
     return;
   }
-  uint32_t slot = ts / MINIMED_STATS_INS_SECS;
+  const uint32_t slot = ts / MINIMED_STATS_INS_SECS;
   if (prv_advance(&st->ins_head, &st->ins_have, slot, MINIMED_STATS_INS_SLOTS, prv_clear_ins, st)) {
     uint16_t *cell = &st->carbs[slot % MINIMED_STATS_INS_SLOTS];
     const uint32_t sum = *cell + grams;
     *cell = (uint16_t)(sum > 0xFFFF ? 0xFFFF : sum);
   }
-  slot = ts / MINIMED_STATS_CARB_SECS;
+}
+
+void minimed_stats_add_carbs(MinimedStats *st, uint32_t ts, uint16_t grams) {
+  if (grams == 0) {
+    return;
+  }
+  minimed_stats_add_carbs_window(st, ts, grams);
+  const uint32_t slot = ts / MINIMED_STATS_CARB_SECS;
   if (prv_advance(&st->carb_head, &st->carb_have, slot, MINIMED_STATS_CARB_SLOTS,
                   prv_clear_carb_h, st)) {
     uint16_t *cell = &st->carb_h[slot % MINIMED_STATS_CARB_SLOTS];
@@ -149,9 +156,53 @@ void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h) 
 }
 
 void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts) {
+  if (st->ins_since == 0) {
+    // The first read after a boot. A restored ring that ends before it starts has a hole between
+    // them, so its older days cannot be counted.
+    if (st->carb_saved_at != 0 && st->carb_saved_at < ts) {
+      st->carb_since = 0;
+    }
+    st->carb_saved_at = 0;
+  }
   if (st->ins_since == 0 || ts < st->ins_since) {
     st->ins_since = ts;
   }
+}
+
+bool minimed_stats_carb_export(const MinimedStats *st, uint32_t now, MinimedStatsCarbSnap *out) {
+  uint32_t since = st->ins_since;
+  if (st->carb_since != 0 && (since == 0 || st->carb_since < since)) {
+    since = st->carb_since;
+  }
+  if (!st->carb_have || since == 0 || now == 0) {
+    return false;
+  }
+  out->head = st->carb_head;
+  out->since = since;
+  out->saved_at = now;
+  memcpy(out->h, st->carb_h, sizeof(out->h));
+  return true;
+}
+
+bool minimed_stats_carb_import(MinimedStats *st, uint32_t now, const MinimedStatsCarbSnap *snap) {
+  if (snap->since == 0 || snap->since > snap->saved_at || snap->saved_at > now ||
+      snap->head > now / MINIMED_STATS_CARB_SECS) {
+    return false; // from the future: the clock was wrong when it was written, or since
+  }
+  st->carb_head = snap->head;
+  st->carb_have = true;
+  memcpy(st->carb_h, snap->h, sizeof(st->carb_h));
+  st->carb_since = snap->since;
+  st->carb_saved_at = snap->saved_at;
+  return true;
+}
+
+void minimed_stats_carb_discard(MinimedStats *st) {
+  st->carb_head = 0;
+  st->carb_have = false;
+  memset(st->carb_h, 0, sizeof(st->carb_h));
+  st->carb_since = 0;
+  st->carb_saved_at = 0;
 }
 
 void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out) {
@@ -221,7 +272,11 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
     out->ins_cov = (uint16_t)(covered >= MINIMED_STATS_WINDOW_SECS
                                   ? 100
                                   : covered * 100 / MINIMED_STATS_WINDOW_SECS);
-    uint32_t days = covered / MINIMED_STATS_WINDOW_SECS;
+    uint32_t carb_from = st->ins_since;
+    if (st->carb_since != 0 && st->carb_since < carb_from) {
+      carb_from = st->carb_since;
+    }
+    uint32_t days = (now > carb_from ? now - carb_from : 0) / MINIMED_STATS_WINDOW_SECS;
     days = days > MINIMED_STATS_CARB_DAYS ? MINIMED_STATS_CARB_DAYS : days;
     if (days > 0 && st->carb_have) {
       const uint32_t now_h = now / MINIMED_STATS_CARB_SECS;

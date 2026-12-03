@@ -15,6 +15,7 @@
 #include <pbl/services/time.h>
 #include <pbl/kernel/malloc.h>
 #include "minimed_annunciation.h"
+#include "minimed_carb_store.h"
 #include "minimed_basal_iob.h"
 #include "minimed_forecast.h"
 #include "minimed_history.h"
@@ -361,6 +362,11 @@ static uint32_t s_session_start_utc;
 static MinimedStats s_stats;
 static PBL_MUTEX_DEFINE(s_stats_lock);
 static uint32_t s_stats_hwm_seq; // the newest insulin record counted
+// The newest meal in the hourly carb ring, which a reboot keeps: records up to it are in the ring
+// already, so the backfill adds them to the 24-hour slots only.
+static uint32_t s_carb_hwm_seq;
+static uint8_t s_carb_live_count; // live readings since the ring was last written
+#define CARB_SAVE_EVERY 12        // one write an hour while the readings flow
 static bool s_stats_ready;       // the first backfill has loaded the insulin history
 static bool s_stats_full_done;   // a full-day read has finished this boot
 static bool s_stats_full_read;   // the read in progress is the full-day one
@@ -497,6 +503,27 @@ static bool prv_stats_offset(int32_t *off) {
   return false;
 }
 
+// Write the hourly carb ring and its newest meal. Takes the stats lock for the copy only.
+static void prv_carb_save(void) {
+  MinimedStatsCarbSnap snap;
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  const bool ok = minimed_stats_carb_export(&s_stats, (uint32_t)pbl_realtime(), &snap);
+  const uint32_t hwm = s_carb_hwm_seq;
+  pbl_mutex_unlock(&s_stats_lock);
+  s_carb_live_count = 0;
+  if (ok) {
+    minimed_carb_store_save(&snap, hwm);
+  }
+}
+
+// After each live reading: the ring goes out about once an hour, which also keeps the time it is
+// known complete up to fresh, and at once after a new meal.
+static void prv_carb_tick(void) {
+  if (s_stats_ready && ++s_carb_live_count >= CARB_SAVE_EVERY) {
+    prv_carb_save();
+  }
+}
+
 static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_add_glucose(&s_stats, ts, mgdl);
@@ -513,7 +540,14 @@ static void prv_stats_insulin(const MinimedHistEvent *ev, uint32_t ts) {
   if (ev->seq > s_stats_hwm_seq) {
     s_stats_hwm_seq = ev->seq;
     if (ev->kind == MinimedHistEventCarbs) {
-      minimed_stats_add_carbs(&s_stats, ts, (uint16_t)(ev->value + 0.5f));
+      const uint16_t grams = (uint16_t)(ev->value + 0.5f);
+      if (ev->seq > s_carb_hwm_seq) {
+        s_carb_hwm_seq = ev->seq;
+        minimed_stats_add_carbs(&s_stats, ts, grams);
+        s_carb_live_count = CARB_SAVE_EVERY; // a new meal: write at the next live reading
+      } else {
+        minimed_stats_add_carbs_window(&s_stats, ts, grams);
+      }
     } else if (ev->kind == MinimedHistEventInsulin) {
       minimed_stats_add_bolus(&s_stats, ts, ev->value);
     } else if (ev->kind == MinimedHistEventMicro) {
@@ -586,6 +620,7 @@ static void prv_parse_and_show(void) {
       s_reading_mgdl = below ? SG_FLOOR_MGDL : SG_CEILING_MGDL;
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       prv_stats_glucose(s_reading_ts, s_reading_mgdl);
+      prv_carb_tick();
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
       prv_forward_trend(flags);
       prv_backfill_maybe_request();
@@ -612,6 +647,7 @@ static void prv_parse_and_show(void) {
     s_reading_mgdl = mgdl;
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     prv_stats_glucose(s_reading_ts, mgdl);
+    prv_carb_tick();
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
@@ -829,6 +865,9 @@ static void prv_backfill_finish(void) {
     pbl_mutex_unlock(&s_stats_lock);
     s_stats_ready = true;
     s_stats_full_done = s_stats_full_done || s_stats_full_read;
+    if (s_stats_full_read) {
+      prv_carb_save(); // the ring is now complete from the read's start
+    }
     PBL_LOG_INFO("minimed: stats loaded from %lu, full=%d, hwm seq=%lu",
                  (unsigned long)s_stats_oldest, (int)s_stats_full_read,
                  (unsigned long)s_stats_hwm_seq);
@@ -1838,6 +1877,13 @@ static void prv_dispatch_timer(void) {
     s_backfill_clock.have_ref = false;
     s_stats_oldest = 0;
     s_stats_full_read = s_backfill_run && !s_stats_full_done;
+    if (s_stats_full_read && s_annunc_have && s_carb_hwm_seq > s_annunc_seq) {
+      // The pump's history numbers restarted: another pump, so the kept meals are not its own.
+      pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+      minimed_stats_carb_discard(&s_stats);
+      s_carb_hwm_seq = 0;
+      pbl_mutex_unlock(&s_stats_lock);
+    }
     // Backfill reads history the pump already showed: suppress notifications like the baseline.
     s_annunc_baseline = !s_annunc_have || s_backfill_run;
     s_annunc_seen = false;
@@ -2863,6 +2909,12 @@ static void prv_gatt_done(const MinimedEvent *e) {
 void minimed_session_init(void) {
   minimed_settings_init();
   minimed_forecast_init();
+  MinimedStatsCarbSnap carb_snap;
+  uint32_t carb_hwm;
+  if (minimed_carb_store_load(&carb_snap, &carb_hwm) &&
+      minimed_stats_carb_import(&s_stats, (uint32_t)pbl_realtime(), &carb_snap)) {
+    s_carb_hwm_seq = carb_hwm;
+  }
   uint32_t set_started_at, last_notification_day;
   minimed_settings_get_set_reminder(&set_started_at, &last_notification_day);
   minimed_set_reminder_init(&s_set_reminder, set_started_at, last_notification_day);
