@@ -12,13 +12,29 @@
 
 This fork adds a direct Bluetooth LE link from the watch to a Medtronic MiniMed 780G insulin pump
 (no phone bridge required) and forwards live data to a companion watchface over the
-[Pebble Glucose Protocol](https://github.com/mortenfyhn/pebble-glucose-protocol):
+[Pebble Glucose Protocol](https://github.com/mortenfyhn/pebble-glucose-protocol). The phone stays
+connected at the same time. The link is read-only: the watch never doses, calibrates or changes a
+pump setting.
 
-- Blood glucose (SG), trend arrow, insulin-on-board, and pump/SmartGuard status
-- Pump-connection state and low-battery/annunciation alerts
-- A dual-slot build for Pebble Time 2 (`obelix`) and Pebble Round 2 (`getafix`) alongside the
-  original `asterix` target
-- Companion watchface: [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface)
+- Live sensor glucose with trend arrow, insulin on board (basal included), reservoir, batteries and
+  pump/SmartGuard status, in mmol/L or mg/dL. The graph is filled from the pump's history on
+  connect, so it is complete after a reboot or a gap.
+- A 30-minute glucose forecast with a running accuracy score that survives reboots, and a hypo
+  (treat-or-wait) model that raises an alert before a low.
+- Pump alerts mirrored as watch notifications, with separate switches for low and other alerts.
+- Reminders for the infusion set age, the sensor expiry and the tank, which the watch estimates
+  from the insulin use.
+- A Stats view in the MiniMed app: time in range, average, coefficient of variation, basal and
+  bolus of the last 24 hours, carbohydrates (24 hours and a 7-day average), sensor and pump
+  battery, sensor and set age, tank left.
+- A history export: the watch reads the pump's event log and hands the records to the watchface,
+  which forwards them to a history server.
+- Builds for the Pebble 2 Duo (`asterix`), Pebble Time 2 (`obelix`) and Pebble Round 2 (`getafix`).
+  The last two have two firmware slots, so every build comes as a slot 0 and a slot 1 file.
+- Companion watchface: [palmarci/pebble-glucose-watchface](https://github.com/palmarci/pebble-glucose-watchface)
+  ([Pebble Appstore](https://apps.repebble.com/b785c22984c843299e95bba0)). It draws the glucose
+  graph with the forecast, meal marks and insulin on board, and forwards the history export. The
+  original watchface is [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface).
 
 Start with `AGENTS.md` (the fork handbook: build, flash, emulator and conventions), then the fork
 notes under `.agents/`: `PROGRESS.md` (architecture/status), `TESTING.md` (build + flash loop),
