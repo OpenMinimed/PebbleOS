@@ -20,6 +20,7 @@
 #include "minimed_status.h"
 #include "minimed_set_reminder.h"
 #include "minimed_expiry_alert.h"
+#include "minimed_export.h"
 #include "minimed_sensor_reminder.h"
 #include "pebble_glucose_protocol.h"
 
@@ -27,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "minimed_glucose_format.h"
 #include "minimed_stats.h"
 #include <time.h>
 
@@ -829,6 +831,53 @@ static void section_stats(void) {
   minimed_stats_summary(&st, d0 + 86400 + 600, &sum);
   check("stats: one whole day", sum.carbs_days == 1 && sum.carbs_avg_g == 60);
 
+  // A reboot keeps the hourly carbs: saved after three days, restored, then the first backfill
+  // reads only the last day and sees the meal of that day a second time.
+  {
+    static MinimedStats old_st, fresh;
+    MinimedStatsCarbSnap snap;
+    const uint32_t saved_at = d0 + 3 * 86400 + 1800;
+    minimed_stats_reset(&old_st);
+    minimed_stats_set_insulin_since(&old_st, d0);
+    minimed_stats_add_carbs(&old_st, d0 + 3600, 60);
+    minimed_stats_add_carbs(&old_st, d0 + 86400 + 20 * 3600, 90);
+    minimed_stats_add_carbs(&old_st, d0 + 2 * 86400 + 12 * 3600, 30);
+    check("carb snap: nothing to export without a ring",
+          !minimed_stats_carb_export(&fresh, saved_at, &snap));
+    check("carb snap: exports", minimed_stats_carb_export(&old_st, saved_at, &snap) &&
+                                    snap.since == d0 && snap.saved_at == saved_at);
+
+    const uint32_t now2 = saved_at + 3600;
+    minimed_stats_reset(&fresh);
+    check("carb snap: imports", minimed_stats_carb_import(&fresh, now2, &snap));
+    minimed_stats_set_insulin_since(&fresh, now2 - 86400); // the first backfill: one day
+    minimed_stats_add_carbs_window(&fresh, d0 + 2 * 86400 + 12 * 3600, 30); // its meal, again
+    minimed_stats_summary(&fresh, now2, &sum);
+    // An hour later the 72 hours no longer reach the first morning meal: (90 + 30) / 3.
+    check("carb snap: the average keeps its days", sum.carbs_days == 3 && sum.carbs_avg_g == 40);
+    check("carb snap: the 24 h sum is not doubled", sum.carbs_g == 30);
+
+    // The watch was off after the save: a hole, so only the day the backfill read counts.
+    minimed_stats_reset(&fresh);
+    minimed_stats_carb_import(&fresh, saved_at + 2 * 86400, &snap);
+    minimed_stats_set_insulin_since(&fresh, saved_at + 86400);
+    minimed_stats_summary(&fresh, saved_at + 2 * 86400, &sum);
+    check("carb snap: a gap since the save drops the older days", sum.carbs_days == 1);
+
+    minimed_stats_reset(&fresh);
+    check("carb snap: a snapshot from the future is refused",
+          !minimed_stats_carb_import(&fresh, saved_at - 7200, &snap) && !fresh.carb_have);
+    snap.since = 0;
+    check("carb snap: no start time, no use", !minimed_stats_carb_import(&fresh, now2, &snap));
+
+    minimed_stats_carb_export(&old_st, saved_at, &snap);
+    minimed_stats_carb_import(&fresh, now2, &snap);
+    minimed_stats_carb_discard(&fresh);
+    minimed_stats_set_insulin_since(&fresh, now2 - 86400);
+    minimed_stats_summary(&fresh, now2, &sum);
+    check("carb snap: discard leaves nothing", sum.carbs_days == 0 && !fresh.carb_have);
+  }
+
   minimed_stats_reset(&st);
   minimed_stats_set_basal_rate(&st, t0, 1.2f);
   minimed_stats_summary(&st, t0 + 5 * 3600, &sum);
@@ -954,6 +1003,230 @@ static void section_tank_minutes(void) {
   s.bolus_cu = 0;
   check("no insulin in the window is unknown",
         minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
+}
+
+// A record with a given sequence number: type 0xf005, offset 0, `extra` data bytes.
+static uint8_t export_record(uint8_t *out, uint32_t seq, uint8_t extra) {
+  out[0] = 0x05;
+  out[1] = 0xf0;
+  for (int i = 0; i < 4; i++) {
+    out[2 + i] = (uint8_t)(seq >> (8 * i));
+  }
+  out[6] = 0;
+  out[7] = 0;
+  for (uint8_t i = 0; i < extra; i++) {
+    out[8 + i] = (uint8_t)(0xA0 + i);
+  }
+  return (uint8_t)(8 + extra);
+}
+
+static void section_export(void) {
+  MinimedExport e;
+  uint8_t rec[MINIMED_EXPORT_RECORD_MAX];
+  uint8_t out[MINIMED_EXPORT_BATCH_MAX];
+  uint32_t lo = 0, hi = 0;
+
+  minimed_export_init(&e);
+  check("export: nothing is read before the server cursor is known",
+        !minimed_export_next_window(&e, 1000, &lo, &hi));
+
+  minimed_export_set_cursor(&e, 100);
+  check("export: up to date, nothing to read", !minimed_export_next_window(&e, 100, &lo, &hi));
+  check("export: first window starts after the cursor",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 101 &&
+            hi == 100 + MINIMED_EXPORT_WINDOW);
+  check("export: a window ends at the newest record",
+        (minimed_export_abort(&e), minimed_export_next_window(&e, 105, &lo, &hi)) && lo == 101 &&
+            hi == 105);
+
+  // Three records come back out of a window of 12, with a gap in the numbers.
+  minimed_export_abort(&e);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  uint8_t n = export_record(rec, 101, 2);
+  check("export: a record is taken", minimed_export_add_record(&e, rec, n));
+  n = export_record(rec, 103, 5);
+  minimed_export_add_record(&e, rec, n);
+  n = export_record(rec, 104, 0);
+  minimed_export_add_record(&e, rec, n);
+  check("export: a short record is refused", !minimed_export_add_record(&e, rec, 7));
+  check("export: the read ends with a batch", minimed_export_finish_read(&e, hi));
+  check("export: no new window while a batch waits",
+        !minimed_export_next_window(&e, 1000, &lo, &hi));
+  const uint16_t len = minimed_export_encode(&e, 123456, 1700000000, out, sizeof(out));
+  check("export: the batch has header and records",
+        len == MINIMED_EXPORT_HEADER_LEN + (1 + 10) + (1 + 13) + (1 + 8) &&
+            out[0] == MINIMED_EXPORT_VERSION && out[1] == 3 && out[2] == (123456 & 0xff) &&
+            out[6] == (1700000000 & 0xff) && out[10] == 10 && out[11] == 0x05);
+  check("export: a batch that waits is given again",
+        minimed_export_encode(&e, 1, 2, out, sizeof(out)) == len);
+  check("export: the encoder checks the room", minimed_export_encode(&e, 1, 2, out, len - 1) == 0);
+
+  // The server stored up to 104: the whole window is done.
+  minimed_export_set_cursor(&e, 104);
+  check("export: an answer that covers the batch moves on past the window",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 101 + MINIMED_EXPORT_WINDOW);
+
+  // An answer below the batch (a partial store) reads again from there.
+  minimed_export_abort(&e);
+  minimed_export_set_cursor(&e, 200);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  n = export_record(rec, 205, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_finish_read(&e, hi);
+  minimed_export_set_cursor(&e, 201);
+  check("export: an answer below the batch reads again from the answer",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 202);
+
+  // A window with no record at all moves on without waiting for an answer.
+  minimed_export_set_cursor(&e, 300);
+  minimed_export_next_window(&e, 1000, &lo, &hi);
+  check("export: an empty window gives no batch", !minimed_export_finish_read(&e, hi));
+  check("export: and the next one follows at once",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 301 + MINIMED_EXPORT_WINDOW);
+
+  // A server that lost data gives a lower cursor: the watch reads again from there.
+  minimed_export_set_cursor(&e, 50);
+  check("export: a lower cursor is believed",
+        minimed_export_next_window(&e, 1000, &lo, &hi) && lo == 51);
+
+  // Records that do not fit: the rest is read again, from the last one that fitted.
+  minimed_export_set_cursor(&e, 1000);
+  minimed_export_next_window(&e, 5000, &lo, &hi);
+  uint32_t seq = 1001;
+  int taken = 0;
+  while (seq <= hi) {
+    n = export_record(rec, seq, 40); // 48 bytes each
+    if (minimed_export_add_record(&e, rec, n)) {
+      taken++;
+    }
+    seq++;
+  }
+  check("export: the batch holds what fits", taken == 3 && e.count == 3);
+  check("export: the full batch is sent", minimed_export_finish_read(&e, hi));
+  minimed_export_set_cursor(&e, 1003);
+  check("export: the next window starts after the last record that fitted",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 1004);
+
+  // A read that fails is read again; a batch that waits is not lost.
+  minimed_export_set_cursor(&e, 2000);
+  minimed_export_next_window(&e, 5000, &lo, &hi);
+  n = export_record(rec, 2001, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_abort(&e);
+  check("export: an aborted read is read again",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 2001 && e.count == 0);
+  n = export_record(rec, 2001, 0);
+  minimed_export_add_record(&e, rec, n);
+  minimed_export_finish_read(&e, hi);
+  minimed_export_abort(&e);
+  check("export: an abort keeps a batch that waits",
+        minimed_export_encode(&e, 1, 2, out, sizeof(out)) != 0);
+  check("export: no records are taken while a batch waits",
+        !minimed_export_add_record(&e, rec, export_record(rec, 2002, 0)));
+
+  // The state the watchface shows.
+  {
+    MinimedExport st;
+    minimed_export_init(&st);
+    const uint32_t t0 = 1000000;
+    check("export state: no cursor yet is synced",
+          minimed_export_state(&st, 500, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    minimed_export_set_cursor(&st, 500);
+    check("export state: the server has the pump's newest record",
+          minimed_export_state(&st, 500, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: an unknown pump head is synced",
+          minimed_export_state(&st, 0, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a record that is just missing is not shown yet",
+          minimed_export_state(&st, 510, t0) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: still within the grace period",
+          minimed_export_state(&st, 510, t0 + MINIMED_EXPORT_SYNCING_GRACE_SECS - 1) ==
+              MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: missing past the grace period is syncing",
+          minimed_export_state(&st, 510, t0 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+              MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 510);
+    check("export state: the answer arrives in time and the state is synced",
+          minimed_export_state(&st, 510, t0 + 30) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a new record starts the grace period again",
+          minimed_export_state(&st, 511, t0 + 31) == MINIMED_EXPORT_STATE_SYNCED &&
+              minimed_export_state(&st, 511, t0 + 31 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+                  MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_tick(&st, 511);
+    minimed_export_tick(&st, 511);
+    check("export state: still syncing before the stall limit",
+          minimed_export_state(&st, 511, t0 + 100) == MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 505);
+    minimed_export_tick(&st, 511);
+    check("export state: an answer that moved restarts the count", st.stall_ticks == 0);
+    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS; i++) {
+      minimed_export_tick(&st, 511);
+    }
+    check("export state: no progress for the stall limit is an error",
+          minimed_export_state(&st, 511, t0 + 400) == MINIMED_EXPORT_STATE_ERROR);
+    minimed_export_set_cursor(&st, 511);
+    check("export state: the server catches up and the error clears",
+          minimed_export_state(&st, 511, t0 + 401) == MINIMED_EXPORT_STATE_SYNCED);
+    minimed_export_tick(&st, 511);
+    check("export state: nothing missing keeps the count at zero", st.stall_ticks == 0);
+    minimed_export_set_cursor(&st, 500);
+    minimed_export_state(&st, 520, t0 + 500);
+    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS; i++) {
+      minimed_export_tick(&st, 520);
+    }
+    minimed_export_pause(&st);
+    check("export state: a pause clears the stall count",
+          st.stall_ticks == 0 &&
+              minimed_export_state(&st, 520, t0 + 600) == MINIMED_EXPORT_STATE_SYNCED);
+    check("export state: a pause starts the grace period again",
+          minimed_export_state(&st, 520, t0 + 600 + MINIMED_EXPORT_SYNCING_GRACE_SECS) ==
+              MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_set_cursor(&st, 500);
+    minimed_export_state(&st, 520, t0 + 500);
+    check("export state: a clock that went back restarts the grace period",
+          minimed_export_state(&st, 520, t0 + 100) == MINIMED_EXPORT_STATE_SYNCED);
+  }
+
+  // An empty server (cursor 0) and a pump log that starts far up: one empty window, then a jump.
+  minimed_export_set_cursor(&e, 0);
+  check("export: no jump asked before a window came back empty", !minimed_export_want_first(&e));
+  minimed_export_next_window(&e, 887557, &lo, &hi);
+  check("export: an empty window asks for the pump's oldest record",
+        !minimed_export_finish_read(&e, hi) && minimed_export_want_first(&e));
+  minimed_export_set_first(&e, 860123);
+  minimed_export_first_done(&e);
+  check("export: the read jumps to the start of the log",
+        !minimed_export_want_first(&e) &&
+            minimed_export_next_window(&e, 887557, &lo, &hi) && lo == 860123);
+  // The oldest record behind the read position changes nothing.
+  minimed_export_set_cursor(&e, 900);
+  minimed_export_set_first(&e, 500);
+  check("export: an older first record does not move the read back",
+        minimed_export_next_window(&e, 5000, &lo, &hi) && lo == 901);
+  minimed_export_abort(&e);
+
+  // The numbers wrap at the top without trouble.
+  minimed_export_set_cursor(&e, 0xFFFFFFF0u);
+  check("export: the window does not wrap",
+        minimed_export_next_window(&e, 0xFFFFFFFFu, &lo, &hi) && lo == 0xFFFFFFF1u &&
+            hi == 0xFFFFFFFCu);
+}
+
+static void section_glucose_format(void) {
+  printf("--- glucose format ---\n");
+  char out[12];
+  minimed_glucose_format(out, sizeof(out), 96, false);
+  check("glucose format: 96 mg/dL is 5.3 mmol/L", strcmp(out, "5.3") == 0);
+  minimed_glucose_format(out, sizeof(out), 100, false);
+  check("glucose format: 100 mg/dL is 5.5 like the pump, not 5.6", strcmp(out, "5.5") == 0);
+  minimed_glucose_format(out, sizeof(out), 70, false);
+  check("glucose format: 70 mg/dL is 3.9 mmol/L", strcmp(out, "3.9") == 0);
+  minimed_glucose_format(out, sizeof(out), 400, false);
+  check("glucose format: a high value keeps its tens", strcmp(out, "22.2") == 0);
+  minimed_glucose_format(out, sizeof(out), 96, true);
+  check("glucose format: mg/dL is a whole number", strcmp(out, "96") == 0);
+  minimed_glucose_format(out, sizeof(out), 54, true);
+  check("glucose format: a low mg/dL value", strcmp(out, "54") == 0);
+  check("glucose format: tenths of mmol/L", minimed_glucose_mmol_tenths(180) == 100);
 }
 
 static void section_status(void) {
@@ -1308,6 +1581,33 @@ static void section_announce(void) {
     check("the pump-link-state and fingerstick bits are accepted",
           minimed_glucose_parse_announce(g_dict, g_dict_len, &a));
   }
+
+  // The history server's answer rides on the announcement keys.
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 740793, 4);
+  check("export cursor is read",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && a.has_export_cursor &&
+            a.export_cursor == 740793 && (a.caps & CAP_HISTORY_EXPORT));
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 5, 4);
+  check("export cursor without the capability is ignored",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && !a.has_export_cursor);
+  dict_begin(2);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  check("an announcement without cursor has none",
+        minimed_glucose_parse_announce(g_dict, g_dict_len, &a) && !a.has_export_cursor &&
+            a.export_cursor == 0);
+  dict_begin(3);
+  dict_put_uint(KEY_PROTOCOL_VERSION, PROTOCOL_VERSION, 1);
+  dict_put_uint(KEY_CAPABILITIES, CAP_BG | CAP_HISTORY_EXPORT, 4);
+  dict_put_uint(KEY_EXPORT_CURSOR, 1, 3);
+  check("a cursor of a bad width is not an announcement",
+        !minimed_glucose_parse_announce(g_dict, g_dict_len, &a));
 
   // Narrower encodings of the same number are the same number.
   dict_begin(2);
@@ -1815,10 +2115,12 @@ int main(void) {
   section_graph();
   section_backfill();
   section_idd_flags();
+  section_glucose_format();
   section_status();
   section_set_reminder();
   section_sensor_reminder();
   section_expiry_alert();
+  section_export();
   section_tank_minutes();
   section_stats();
   section_annunciation();

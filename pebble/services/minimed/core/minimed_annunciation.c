@@ -104,6 +104,8 @@ static const AnnuncName s_names[] = {
   {0x341, "Bolus recommended"},
   {0x344, "High SG 3 h"},
   {0x345, "Calibration recommended"},
+  {0x346, "Calibration not accepted"}, // HW-confirmed 2026-12-02: pump screen says "Sensor
+                                       // information is unavailable for up to 2 hours."
   {0x34b, "Calibration OK"},
   {0x34c, "Early calibration"},
   {0x365, "Calibrate reminder"},

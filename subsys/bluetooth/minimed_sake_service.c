@@ -242,7 +242,7 @@ static void prv_pump_advert_rebuild(void) {
   pbl_bt_adv_enable(&minimed_sake_adv, PUMP_ADVERT_FAST_DURATION_SECS);
   char line[32];
   snprintf(line, sizeof(line), "adv job FE8%c", s_pump_paired ? '1' : '2');
-  minimed_sake_log_evt(line);
+  PBL_LOG_DBG("minimed: %s", line);
   pbl_delayed_work_reschedule(&pbl_sys_workq, &s_pump_adv_rotate_work, PBL_MSEC(1000));
 }
 
@@ -390,16 +390,12 @@ static int prv_sake_port_access(uint16_t conn_handle, uint16_t attr_handle,
       break;
     }
   }
-  PBL_LOG_INFO("minimed: pump WRITE conn=%d len=%u%s [%02x %02x %02x %02x]", conn_handle, len,
+  PBL_LOG_DBG("minimed: pump WRITE conn=%d len=%u%s [%02x %02x %02x %02x]", conn_handle, len,
                all_zero ? " (all-zero)" : "", buf[0], buf[1], buf[2], buf[3]);
   char line[32];
   if (all_zero) {
-    // The first (stage 0) write is the milestone that proved the initial implementation; keep its
-    // distinct report.
     minimed_sake_report(MinimedSakeStageWrote);
   }
-  snprintf(line, sizeof(line), "wrote %u:%02x %02x %02x %02x", len, buf[0], buf[1], buf[2], buf[3]);
-  minimed_sake_log_evt(line);
 
   if (!s_keydb_ok) {
     return 0; // no key DB -> stay inert (initial implementation behavior: log the write, don't
@@ -412,8 +408,7 @@ static int prv_sake_port_access(uint16_t conn_handle, uint16_t attr_handle,
   int stage = s_server.stage;
   if (r == SAKE_RESULT_MSG) {
     prv_defer_notify(conn_handle, reply, 30);
-    snprintf(line, sizeof(line), "sent reply (st%d)", stage);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: sent reply (st%d)", stage);
   } else if (r == SAKE_RESULT_DONE) {
     prv_set_pump_paired(true);  // pump is bonded now -> advertise FE81 (reconnect) from here on
     struct ble_gap_conn_desc d; // remember who the pump is, for the v29 PUMP/phone conn label
@@ -534,9 +529,11 @@ static void prv_notify_cb(struct ble_npl_event *ev) {
     return;
   }
   int rc = ble_gatts_notify_custom(s_notify_conn, s_sake_port_val_handle, om);
-  char line[24];
-  snprintf(line, sizeof(line), "notify rc=0x%04x", (uint16_t)rc);
-  minimed_sake_log_evt(line);
+  if (rc != 0) {
+    char line[24];
+    snprintf(line, sizeof(line), "notify rc=0x%04x", (uint16_t)rc);
+    minimed_sake_log_evt(line);
+  }
 }
 
 uint16_t minimed_sake_port_val_handle(void) {
@@ -690,14 +687,14 @@ void minimed_sake_force_readvertise(void) {
   minimed_sake_pump_advert_update();
 }
 
-// Connection interval / peripheral latency / supervision timeout, in milliseconds, to the
-// on-watch log. Interval x (latency + 1) is how often the radio actually has to wake.
+// Connection interval / peripheral latency / supervision timeout, in milliseconds. Span x
+// (latency + 1) is how often the radio actually has to wake.
 static void prv_log_conn_params(const struct ble_gap_conn_desc *desc) {
   char line[32];
   snprintf(line, sizeof(line), "prm %ums lat%u sv%ums",
            (unsigned)(desc->conn_itvl * BLE_HCI_CONN_ITVL / 1000), (unsigned)desc->conn_latency,
            (unsigned)(desc->supervision_timeout * BLE_HCI_CONN_SPVN_TMO_UNITS));
-  minimed_sake_log_evt(line);
+  PBL_LOG_INFO("minimed: %s", line); // flash only: the battery work reads it, the ring does not
 }
 
 // The GAP events, on the BT host task. The pump link is driver-private: the firmware stack's link
@@ -804,7 +801,7 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
     case BLE_GAP_EVENT_MTU:
       if (event->mtu.conn_handle == s_sake_conn_handle) {
         snprintf(line, sizeof(line), "mtu %u ch%u", event->mtu.value, event->mtu.channel_id);
-        minimed_sake_log_evt(line);
+        PBL_LOG_DBG("minimed: %s", line);
       }
       break;
     case BLE_GAP_EVENT_SUBSCRIBE:
@@ -812,7 +809,7 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
         snprintf(line, sizeof(line), "sub a%u r%u n%u>%u i%u>%u", event->subscribe.attr_handle,
                  event->subscribe.reason, event->subscribe.prev_notify, event->subscribe.cur_notify,
                  event->subscribe.prev_indicate, event->subscribe.cur_indicate);
-        minimed_sake_log_evt(line);
+        PBL_LOG_DBG("minimed: %s", line);
       }
       minimed_sake_handle_subscribe(event->subscribe.conn_handle, event->subscribe.attr_handle,
                                     event->subscribe.cur_notify);
@@ -829,7 +826,7 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
       if (event->notify_tx.conn_handle == s_sake_conn_handle) {
         snprintf(line, sizeof(line), "ntx a%u st%d i%u", event->notify_tx.attr_handle,
                  event->notify_tx.status, event->notify_tx.indication);
-        minimed_sake_log_evt(line);
+        PBL_LOG_DBG("minimed: %s", line);
       }
       break;
     default:

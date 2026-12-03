@@ -18,7 +18,7 @@
 #define CAP_ALL                                                                                \
   (CAP_BG | CAP_TREND_ARROW | CAP_DELTA | CAP_IOB | CAP_STATUS | CAP_SENDER_BATTERY |          \
    CAP_PUMP_CONNECTED | CAP_MEAL | CAP_PREDICTION | CAP_IOB_TOTAL | CAP_HYPO | CAP_MEAL_LIST | \
-   CAP_PUMP_LINK_STATE | CAP_BG_ENTRIES)
+   CAP_PUMP_LINK_STATE | CAP_BG_ENTRIES | CAP_HISTORY_EXPORT)
 
 static uint16_t prv_rd16(const uint8_t *p) {
   return (uint16_t)(p[0] | (p[1] << 8));
@@ -59,7 +59,8 @@ bool minimed_glucose_parse_announce(const uint8_t *dict, uint16_t len,
   }
 
   bool have_version = false, have_caps = false;
-  uint32_t caps = 0, graph_hours = 0, version = 0;
+  uint32_t caps = 0, graph_hours = 0, version = 0, cursor = 0;
+  bool have_cursor = false;
 
   const uint8_t count = dict[0];
   uint16_t off = 1;
@@ -95,6 +96,12 @@ bool minimed_glucose_parse_announce(const uint8_t *dict, uint16_t len,
           return false;
         graph_hours = v;
         break;
+      case KEY_EXPORT_CURSOR:
+        if (!prv_uint_value(type, length, val, &v))
+          return false;
+        cursor = v;
+        have_cursor = true;
+        break;
       default:
         break; // unknown keys are ignored, so the protocol can grow
     }
@@ -113,5 +120,7 @@ bool minimed_glucose_parse_announce(const uint8_t *dict, uint16_t len,
   out->version = (uint8_t)version;
   out->caps = caps;
   out->graph_hours = graph_hours > 255 ? 255 : (uint8_t)graph_hours;
+  out->has_export_cursor = have_cursor && (caps & CAP_HISTORY_EXPORT) != 0;
+  out->export_cursor = out->has_export_cursor ? cursor : 0;
   return true;
 }
