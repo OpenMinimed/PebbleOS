@@ -13,6 +13,7 @@
 #include "minimed_hypo.h"
 #include "minimed_idd_flags.h"
 #include "minimed_iob.h"
+#include "minimed_meal.h"
 #include "minimed_predict.h"
 #include "minimed_predict_model.h"
 #include "minimed_sake_aes.h"
@@ -2106,6 +2107,77 @@ static void section_hypo(void) {
         !minimed_hypo_falling_fast(&fast_fall_high));
 }
 
+// --- Section 13: meal detector -------------------------------------------------------------------
+// The C port against the numpy model on recorded test-subject windows (meal_testvec.bin, written
+// by sugar_predictor/meal/export_meal_c.py), then the alert gate on hand-made windows.
+static void section_meal(void) {
+  printf("  Section 13: meal detector\n");
+  FILE *f = fopen("meal_testvec.bin", "rb");
+  if (!f) {
+    printf("    [skip] meal_testvec.bin not present: numpy vector check not run\n");
+  } else {
+    // Per record: bg and ins (48 floats each), then the time of day in radians and the logit.
+    uint32_t n = 0, hist = 0;
+    int got = fread(&n, 4, 1, f) == 1 && fread(&hist, 4, 1, f) == 1;
+    double worst = 0;
+    for (uint32_t r = 0; got && r < n; r++) {
+      MinimedPredictWindow in;
+      float ref[2];
+      memset(&in, 0, sizeof(in));
+      if (fread(in.bg, 4, MINIMED_PREDICT_WINDOW, f) != MINIMED_PREDICT_WINDOW ||
+          fread(in.ins, 4, MINIMED_PREDICT_WINDOW, f) != MINIMED_PREDICT_WINDOW ||
+          fread(ref, 4, 2, f) != 2) {
+        got = 0;
+        break;
+      }
+      in.tod_sin = sinf(ref[0]);
+      in.tod_cos = cosf(ref[0]);
+      const double d = fabs((double)minimed_meal_score(&in) - (double)ref[1]);
+      if (d > worst) {
+        worst = d;
+      }
+    }
+    fclose(f);
+    check("meal vectors read", got && hist == MINIMED_PREDICT_WINDOW && n > 0);
+    check("C meal logit matches numpy (worst < 0.01)", worst < 0.01);
+  }
+
+  check("score 0 is 50 percent", fabsf(minimed_meal_percent(0.0f) - 50.0f) < 1e-3f);
+  check("the default level 21 percent sits at logit -1.3",
+        minimed_meal_above_threshold(-1.3f, 21) && !minimed_meal_above_threshold(-1.4f, 21));
+  check("level 0 always alerts, level 100 never", minimed_meal_above_threshold(-9.0f, 0) &&
+        !minimed_meal_above_threshold(9.0f, 100));
+
+  MinimedPredictWindow w;
+  memset(&w, 0, sizeof(w));
+  for (int k = 0; k < MINIMED_PREDICT_WINDOW; k++) {
+    w.bg[k] = 120.0f;
+  }
+  check("a flat trace is open to an alert", minimed_meal_gate_open(&w));
+  w.ins[46] = 0.6f;
+  check("a bolus in the last 45 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.ins[46] = 0.4f;
+  check("a small basal cell does not", minimed_meal_gate_open(&w));
+  w.ins[46] = 0.0f;
+  w.ins[38] = 3.0f; // 50 minutes ago
+  check("a bolus 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.bg[40] = 65.0f;
+  check("a reading under 70 in the last hour closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[40] = 120.0f;
+  w.bg[30] = 65.0f;
+  check("a low older than an hour does not", minimed_meal_gate_open(&w));
+
+  // A steep rise scores above a flat trace.
+  MinimedPredictWindow flat = w, rise = w;
+  flat.bg[30] = 120.0f;
+  rise.bg[30] = 120.0f;
+  for (int k = 0; k < 6; k++) {
+    rise.bg[42 + k] = 120.0f + 14.0f * (float)k;
+  }
+  check("a rise scores higher than a flat trace",
+        minimed_meal_score(&rise) > minimed_meal_score(&flat));
+}
+
 int main(void) {
   printf("=== SAKE C port host verification ===\n\n");
   section_primitives();
@@ -2129,6 +2201,7 @@ int main(void) {
   section_predict_score();
   section_basal_iob();
   section_hypo();
+  section_meal();
   printf("SUMMARY: %d passed, %d failed -> %s\n", g_pass, g_fail,
          g_fail == 0 ? "ALL CHECKS PASSED" : "FAILURES PRESENT");
   return g_fail == 0 ? 0 : 1;
