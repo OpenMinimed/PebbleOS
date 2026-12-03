@@ -123,7 +123,12 @@ inside them are relative to the repository root:
 
 ### Branches and remotes
 
-- `origin` = OpenMinimed/PebbleOS; `dev/v4.41.1` is the default branch, features branch off it.
+- `origin` = OpenMinimed/PebbleOS; `dev/v4.47.3` is the main branch. Features branch off it and
+  are merged back with `git merge --no-ff --signoff`, so each merge leaves a merge commit (no
+  fast-forward). Delete a feature branch once it is merged.
+- Other branches: `dev/v4.41.1` is the old line from before the 4.47 rebuild, kept for reference.
+  `asterix/flash-opt` holds the Pebble 2 Duo flash-size work (LTO) and is not merged. `snapshot`
+  and `ins-act` are old work-in-progress branches.
 - `upstream` = coredevices/PebbleOS. Generic fixes (not MiniMed specific) go in their own
   commits so they can be sent upstream.
 - When a rebase shows that you and another contributor fixed the same bug, keep theirs unless it
