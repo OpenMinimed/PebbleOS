@@ -597,11 +597,11 @@ static void prv_parse_and_show(void) {
     return;
   }
 
-  // mg/dL -> mmol/L to one decimal, rounded. Uses 18.0182 (not the textbook 18.0156): the bridge's
-  // GlucoseFormat picked this constant specifically so the rounded value matches the Medtronic
-  // pump's own display (differs at rounding boundaries, e.g. 100 mg/dL -> 5.5, not 5.6). Scaled
-  // integer math (no float printf on the watch); +90091 = 180182/2 for round-half-up.
-  const int32_t tenths = minimed_glucose_mmol_tenths(mgdl);
+  // The reading in the unit the user chose, before anything below uses it: the hypo alert's body
+  // and the log lines carry this text.
+  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
+  minimed_glucose_format(s_last_bg_str, sizeof(s_last_bg_str), mgdl, unit_mgdl);
+  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
 
   if (is_new) {
     const uint32_t prev_ts = s_reading_ts;
@@ -616,8 +616,7 @@ static void prv_parse_and_show(void) {
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
     prv_refill_if_gap(prev_ts, s_reading_ts);
-    snprintf(line, sizeof(line), "*** BG %ld.%ld mmol/L ***", (long)(tenths / 10),
-             (long)(tenths % 10));
+    snprintf(line, sizeof(line), "*** BG %s %s ***", s_last_bg_str, unit_mgdl ? "mg/dL" : "mmol/L");
     // Flash mirror (the ring lines don't reach flash): when readings resume after a sensor
     // state, and at what offset, is otherwise invisible in a dump.
     PBL_LOG_INFO("minimed: BG new %ld mg/dL offset=%u", (long)mgdl, (unsigned)offset);
@@ -627,8 +626,7 @@ static void prv_parse_and_show(void) {
     // letting an RTC step backwards print a nonsense six-digit age.
     const uint32_t now = (uint32_t)pbl_realtime();
     const uint32_t age_min = (now > s_reading_ts) ? (now - s_reading_ts) / 60 : 0;
-    snprintf(line, sizeof(line), "BG %ld.%ld same %lum", (long)(tenths / 10), (long)(tenths % 10),
-             (unsigned long)age_min);
+    snprintf(line, sizeof(line), "BG %s same %lum", s_last_bg_str, (unsigned long)age_min);
     if (minimed_status_bg_invalid()) {
       // The pump has no current glucose (per the status read) and this is just the last stored
       // record re-polled: keep the "---" the status publish sent rather than flipping the stale
@@ -643,9 +641,6 @@ static void prv_parse_and_show(void) {
     PBL_LOG_DBG("minimed: %s", line); // a re-polled reading: the sync summary shows liveness
   }
 
-  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
-  minimed_glucose_format(s_last_bg_str, sizeof(s_last_bg_str), mgdl, unit_mgdl);
-  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
   // Forward to the watchface (no-op if it isn't running). Timestamped when the reading first
   // appeared, not now, so the watchface's "N min ago" reflects the sensor, not our poll.
   minimed_sake_sender_send_bg(s_last_bg_str, s_reading_ts);
