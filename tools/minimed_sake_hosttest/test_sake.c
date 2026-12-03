@@ -831,6 +831,53 @@ static void section_stats(void) {
   minimed_stats_summary(&st, d0 + 86400 + 600, &sum);
   check("stats: one whole day", sum.carbs_days == 1 && sum.carbs_avg_g == 60);
 
+  // A reboot keeps the hourly carbs: saved after three days, restored, then the first backfill
+  // reads only the last day and sees the meal of that day a second time.
+  {
+    static MinimedStats old_st, fresh;
+    MinimedStatsCarbSnap snap;
+    const uint32_t saved_at = d0 + 3 * 86400 + 1800;
+    minimed_stats_reset(&old_st);
+    minimed_stats_set_insulin_since(&old_st, d0);
+    minimed_stats_add_carbs(&old_st, d0 + 3600, 60);
+    minimed_stats_add_carbs(&old_st, d0 + 86400 + 20 * 3600, 90);
+    minimed_stats_add_carbs(&old_st, d0 + 2 * 86400 + 12 * 3600, 30);
+    check("carb snap: nothing to export without a ring",
+          !minimed_stats_carb_export(&fresh, saved_at, &snap));
+    check("carb snap: exports", minimed_stats_carb_export(&old_st, saved_at, &snap) &&
+                                    snap.since == d0 && snap.saved_at == saved_at);
+
+    const uint32_t now2 = saved_at + 3600;
+    minimed_stats_reset(&fresh);
+    check("carb snap: imports", minimed_stats_carb_import(&fresh, now2, &snap));
+    minimed_stats_set_insulin_since(&fresh, now2 - 86400); // the first backfill: one day
+    minimed_stats_add_carbs_window(&fresh, d0 + 2 * 86400 + 12 * 3600, 30); // its meal, again
+    minimed_stats_summary(&fresh, now2, &sum);
+    // An hour later the 72 hours no longer reach the first morning meal: (90 + 30) / 3.
+    check("carb snap: the average keeps its days", sum.carbs_days == 3 && sum.carbs_avg_g == 40);
+    check("carb snap: the 24 h sum is not doubled", sum.carbs_g == 30);
+
+    // The watch was off after the save: a hole, so only the day the backfill read counts.
+    minimed_stats_reset(&fresh);
+    minimed_stats_carb_import(&fresh, saved_at + 2 * 86400, &snap);
+    minimed_stats_set_insulin_since(&fresh, saved_at + 86400);
+    minimed_stats_summary(&fresh, saved_at + 2 * 86400, &sum);
+    check("carb snap: a gap since the save drops the older days", sum.carbs_days == 1);
+
+    minimed_stats_reset(&fresh);
+    check("carb snap: a snapshot from the future is refused",
+          !minimed_stats_carb_import(&fresh, saved_at - 7200, &snap) && !fresh.carb_have);
+    snap.since = 0;
+    check("carb snap: no start time, no use", !minimed_stats_carb_import(&fresh, now2, &snap));
+
+    minimed_stats_carb_export(&old_st, saved_at, &snap);
+    minimed_stats_carb_import(&fresh, now2, &snap);
+    minimed_stats_carb_discard(&fresh);
+    minimed_stats_set_insulin_since(&fresh, now2 - 86400);
+    minimed_stats_summary(&fresh, now2, &sum);
+    check("carb snap: discard leaves nothing", sum.carbs_days == 0 && !fresh.carb_have);
+  }
+
   minimed_stats_reset(&st);
   minimed_stats_set_basal_rate(&st, t0, 1.2f);
   minimed_stats_summary(&st, t0 + 5 * 3600, &sum);
