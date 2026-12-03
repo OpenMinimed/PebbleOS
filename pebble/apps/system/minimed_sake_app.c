@@ -14,6 +14,8 @@
 #include "applib/ui/ui.h"
 #include <pbl/kernel/malloc.h>
 #include <applib/app_malloc.h>
+#include "minimed_forecast.h"
+#include "minimed_glucose_format.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
 #include "pbl/util/size.h"
@@ -30,11 +32,15 @@
 #define SAKE_APP_REFRESH_MS      400
 #define SAKE_APP_MENU_REFRESH_MS 1000
 
-//! One on/off row in a submenu: a bit in the alerts or the features settings mask.
+//! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
+//! model's treat threshold, which opens a number editor (0-100), or the predictor's score reset,
+//! which asks first.
 typedef struct {
   const char *title;
   bool is_feature;
   uint8_t bit;
+  bool is_hypo_threshold;
+  bool is_reset_score;
 } ToggleItem;
 
 typedef struct {
@@ -52,6 +58,7 @@ typedef struct {
   Window window;
   MenuLayer menu;
   const ToggleList *list;
+  NumberWindow *number; //!< the treat threshold editor, while one exists
 } ToggleWindow;
 
 typedef struct {
@@ -62,7 +69,7 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 12
+#define STATS_ROWS 15
 
 typedef struct {
   Window window;
@@ -76,6 +83,7 @@ typedef struct {
   Window window;
   MenuLayer menu;
   char pump_alerts_summary[32];
+  char hypo_summary[20];
   AppTimer *refresh_timer;
   ToggleWindow toggle;
   LogWindow log;
@@ -122,33 +130,7 @@ static void prv_window_init(Window *window, const char *name, void *data, Window
 //////////////
 
 static void prv_log_refresh(LogWindow *log) {
-  const char *mode = (minimed_sake_get_mode() == MinimedSakeModeDual)
-                         ? (minimed_sake_pump_paired() ? "MODE: DUAL (FE81)" : "MODE: DUAL (FE82)")
-                         : "MODE: NORMAL";
-
-  // Commit hash of the running build, so a flashed image can be identified on the watch itself.
-  const char *ver = TINTIN_METADATA.version_short;
-  const bool has_ver = (ver[0] != '\0');
-
-  // Forecast score since boot, pinned here because the session's "rmse ..." ring line scrolls out
-  // of the 14-line log on the next reconnect. rmse = forecast RMSE, cf = carry-forward baseline
-  // RMSE, both in tenths of mg/dL; n = scored forecasts; "rmse n0" before the first score. No line
-  // in a build without the forecast.
-  char score[48] = "";
-#ifdef CONFIG_MINIMED_PREDICTOR
-  uint32_t rmse_x10, cf_x10, n;
-  minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
-  if (n == 0) {
-    snprintf(score, sizeof(score), "rmse n0\n");
-  } else {
-    snprintf(score, sizeof(score), "rmse%lu.%lu cf%lu.%lu n%lu\n", (unsigned long)(rmse_x10 / 10),
-             (unsigned long)(rmse_x10 % 10), (unsigned long)(cf_x10 / 10),
-             (unsigned long)(cf_x10 % 10), (unsigned long)n);
-  }
-#endif
-
-  snprintf(log->buf, sizeof(log->buf), "%s%s%s\n%s%s", has_ver ? ver : "", has_ver ? " " : "", mode,
-           score, minimed_sake_get_log());
+  snprintf(log->buf, sizeof(log->buf), "%s", minimed_sake_get_log());
   text_layer_set_text(&log->text, log->buf);
 }
 
@@ -210,6 +192,19 @@ static void prv_stats_duration(char *buf, size_t size, int32_t min) {
   }
 }
 
+// Seconds as "42 s ago", "5 min ago" or "2h 05m ago"; "none yet" before the first answer.
+static void prv_stats_age(char *buf, size_t size, uint32_t s) {
+  if (s == MINIMED_STATS_UNKNOWN_AGE) {
+    snprintf(buf, size, "none yet");
+  } else if (s < 60) {
+    snprintf(buf, size, "%lu s ago", (unsigned long)s);
+  } else if (s < 3600) {
+    snprintf(buf, size, "%lu min ago", (unsigned long)(s / 60));
+  } else {
+    snprintf(buf, size, "%luh %02lum ago", (unsigned long)(s / 3600), (unsigned long)(s % 3600 / 60));
+  }
+}
+
 static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
   if (pct == MINIMED_STATS_UNKNOWN_PCT) {
     snprintf(buf, size, "-");
@@ -218,78 +213,112 @@ static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
   }
 }
 
+// The forecast's score since boot: rmse = forecast RMSE, cf = the carry-forward baseline's RMSE
+// (both mg/dL), n = scored forecasts.
+static void prv_stats_predictor(StatsWindow *w, int row, int32_t first_min) {
+#ifdef CONFIG_MINIMED_PREDICTOR
+  if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR)) {
+    prv_stats_row(w, row, "Predictor", "Off");
+    return;
+  }
+  uint32_t rmse_x10, cf_x10, n;
+  minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
+  if (n == 0) {
+    if (first_min > 0) {
+      prv_stats_row(w, row, "Predictor", "no score yet (first in %ld min)", (long)first_min);
+    } else {
+      prv_stats_row(w, row, "Predictor", "no score yet");
+    }
+  } else {
+    prv_stats_row(w, row, "Predictor", "rmse %lu.%lu cf %lu.%lu n%lu",
+                  (unsigned long)(rmse_x10 / 10), (unsigned long)(rmse_x10 % 10),
+                  (unsigned long)(cf_x10 / 10), (unsigned long)(cf_x10 % 10), (unsigned long)n);
+  }
+#else
+  prv_stats_row(w, row, "Predictor", "not in this build");
+#endif
+}
+
 static void prv_stats_refresh(StatsWindow *w) {
   MinimedStatsView v;
   minimed_session_get_stats(&v);
   const MinimedStatsSummary *d = &v.day;
   char buf[20];
 
+  prv_stats_age(buf, sizeof(buf), v.server_sync_age_s);
+  prv_stats_row(w, 0, "Last server sync", "%s", buf);
   if (d->glucose_n == 0) {
-    prv_stats_row(w, 0, "Time in range", "no data");
-    prv_stats_row(w, 1, "Average", "no data");
-    prv_stats_row(w, 2, "CV", "no data");
+    prv_stats_row(w, 4, "Time in range", "no data");
+    prv_stats_row(w, 5, "Average", "no data");
+    prv_stats_row(w, 6, "CV", "no data");
   } else {
-    // mmol/L to one decimal, with the pump's own constant (see the session's CGM display).
-    const int32_t tenths = ((int32_t)d->mean_mgdl * 100000 + 90091) / 180182;
+    char mean[12];
+    minimed_glucose_format(mean, sizeof(mean), (int32_t)d->mean_mgdl,
+                           minimed_settings_get_unit_mgdl());
     const unsigned under = (unsigned)((d->low_x10 + 5) / 10);
     const unsigned over = (unsigned)((d->high_x10 + 5) / 10);
     // One row, three lines: prv_stats_draw_row gives it the room.
-    prv_stats_row(w, 0, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
+    prv_stats_row(w, 4, "Time in range", "In %u%%\nUnder %u%%\nOver %u%%",
                   under + over > 100 ? 0 : 100 - under - over, under, over);
-    prv_stats_row(w, 1, "Average", "%ld.%ld mmol/L", (long)(tenths / 10), (long)(tenths % 10));
-    prv_stats_row(w, 2, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
+    prv_stats_row(w, 5, "Average", "%s %s", mean,
+                  minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L");
+    prv_stats_row(w, 6, "CV", "%u.%u %%", (unsigned)(d->cv_x10 / 10), (unsigned)(d->cv_x10 % 10));
   }
   prv_stats_pct(buf, sizeof(buf), v.gst_batt_pct);
-  prv_stats_row(w, 3, "Sensor battery", "%s", buf);
+  prv_stats_row(w, 7, "Sensor battery", "%s", buf);
   prv_stats_pct(buf, sizeof(buf), v.pump_batt_pct);
-  prv_stats_row(w, 4, "Pump battery", "%s", buf);
+  prv_stats_row(w, 8, "Pump battery", "%s", buf);
   if (v.sensor_left_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 5, "Sensor left", "-");
+    prv_stats_row(w, 2, "Sensor left", "-");
   } else {
     prv_stats_duration(buf, sizeof(buf), v.sensor_left_min);
-    prv_stats_row(w, 5, "Sensor left", "%s", buf);
+    prv_stats_row(w, 2, "Sensor left", "%s", buf);
   }
   if (v.set_age_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 6, "Set running", "-");
+    prv_stats_row(w, 3, "Set running", "-");
   } else {
     prv_stats_duration(buf, sizeof(buf), v.set_age_min);
-    prv_stats_row(w, 6, "Set running", "%s", buf);
+    prv_stats_row(w, 3, "Set running", "%s", buf);
   }
   const uint32_t total_cu = d->basal_cu + d->bolus_cu;
   if (d->ins_cov == 0) {
-    prv_stats_row(w, 7, "Basal 24h", "no data");
-    prv_stats_row(w, 8, "Bolus 24h", "no data");
+    prv_stats_row(w, 9, "Basal 24h", "no data");
+    prv_stats_row(w, 10, "Bolus 24h", "no data");
   } else {
     const unsigned long basal_pct =
         total_cu ? (d->basal_cu * 100 + total_cu / 2) / total_cu : 0;
-    prv_stats_row(w, 7, "Basal 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->basal_cu / 100),
+    prv_stats_row(w, 9, "Basal 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->basal_cu / 100),
                   (unsigned long)(d->basal_cu % 100), basal_pct);
-    prv_stats_row(w, 8, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
+    prv_stats_row(w, 10, "Bolus 24h", "%lu.%02lu U (%lu%%)", (unsigned long)(d->bolus_cu / 100),
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
+  prv_stats_predictor(w, 11, v.pred_first_min);
   if (d->ins_cov < 25) {
-    prv_stats_row(w, 9, "Carbs last 24h", "no data");
+    prv_stats_row(w, 12, "Carbs last 24h", "no data");
   } else {
     // Scaled up while less than a day of history is loaded.
-    prv_stats_row(w, 9, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
+    prv_stats_row(w, 12, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
                   (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
   }
   if (d->carbs_days == 0) {
-    prv_stats_row(w, 10, "Carbs average per day", "no data");
+    prv_stats_row(w, 13, "Carbs average per day", "no data");
   } else {
-    prv_stats_row(w, 10, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+    prv_stats_row(w, 13, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
                   (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 11, "Tank left", "-");
+    prv_stats_row(w, 1, "Tank left", "-");
   } else if (v.tank_min == MINIMED_STATS_UNKNOWN_MIN) {
-    prv_stats_row(w, 11, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 1, "Tank left", "%ld.%ld U", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100));
   } else {
     prv_stats_duration(buf, sizeof(buf), v.tank_min);
-    prv_stats_row(w, 11, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
+    prv_stats_row(w, 1, "Tank left", "%ld.%ld U, %s%s", (long)((v.reservoir_mu + 50) / 1000),
                   (long)((v.reservoir_mu + 50) % 1000 / 100), d->ins_cov < 100 ? "~" : "", buf);
   }
+  // The build that runs, so a flashed image can be identified on the watch itself.
+  const char *ver = TINTIN_METADATA.version_short;
+  prv_stats_row(w, 14, "Commit", "%s", ver[0] ? ver : "-");
   menu_layer_reload_data(&w->menu);
 }
 
@@ -299,7 +328,7 @@ static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *cont
 
 // The time-in-range row has three value lines, which the basic cell cannot draw: title and lines
 // are drawn here, and the row is taller.
-#define STATS_TIR_ROW   0
+#define STATS_TIR_ROW   4
 #define STATS_TIR_LINES 3
 
 static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
@@ -367,12 +396,78 @@ static uint16_t prv_toggle_num_rows(MenuLayer *menu, uint16_t section, void *con
 static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const ToggleWindow *toggle = context;
   const ToggleItem *item = &toggle->list->items[index->row];
-  menu_cell_basic_draw(ctx, cell, item->title, prv_item_on(item) ? "On" : "Off", NULL);
+  char pct[8];
+  const char *value;
+  if (item->is_reset_score) {
+    value = NULL;
+  } else if (item->is_hypo_threshold) {
+    snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_hypo_treat_pct());
+    value = pct;
+  } else {
+    value = prv_item_on(item) ? "On" : "Off";
+  }
+  menu_cell_basic_draw(ctx, cell, item->title, value, NULL);
+}
+
+// The treat threshold is any whole percent from 0 to 100; 32 is the model's validated cut-off.
+static void prv_threshold_selected(NumberWindow *number_window, void *context) {
+  ToggleWindow *toggle = context;
+  minimed_settings_set_hypo_treat_pct((uint8_t)number_window_get_value(number_window));
+  menu_layer_reload_data(&toggle->menu);
+  app_window_stack_remove(&number_window->window, true /* animated */);
+}
+
+static void prv_threshold_edit(ToggleWindow *toggle) {
+  // The previous editor is off the window stack by now; the click handler that closed it is done.
+  number_window_destroy(toggle->number);
+  toggle->number = number_window_create(
+      "Treat score %", (NumberWindowCallbacks){.selected = prv_threshold_selected}, toggle);
+  if (!toggle->number) {
+    return;
+  }
+  number_window_set_min(toggle->number, 0);
+  number_window_set_max(toggle->number, 100);
+  number_window_set_step_size(toggle->number, 1);
+  number_window_set_value(toggle->number, minimed_settings_get_hypo_treat_pct());
+  app_window_stack_push(&toggle->number->window, true /* animated */);
+}
+
+static void prv_reset_confirm(ClickRecognizerRef recognizer, void *context) {
+  minimed_forecast_reset_score();
+  confirmation_dialog_pop(context);
+}
+
+static void prv_reset_decline(ClickRecognizerRef recognizer, void *context) {
+  confirmation_dialog_pop(context);
+}
+
+static void prv_reset_click_config(void *context) {
+  window_single_click_subscribe(BUTTON_ID_UP, prv_reset_confirm);
+  window_single_click_subscribe(BUTTON_ID_DOWN, prv_reset_decline);
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_reset_decline);
+}
+
+static void prv_reset_push(void) {
+  ConfirmationDialog *confirmation = confirmation_dialog_create("Reset score");
+  Dialog *dialog = confirmation_dialog_get_dialog(confirmation);
+  dialog_set_text(dialog, "Reset predictor score?");
+  dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
+  confirmation_dialog_set_click_config_provider(confirmation, prv_reset_click_config);
+  app_confirmation_dialog_push(confirmation);
 }
 
 static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) {
-  const ToggleWindow *toggle = context;
-  prv_item_toggle(&toggle->list->items[index->row]);
+  ToggleWindow *toggle = context;
+  const ToggleItem *item = &toggle->list->items[index->row];
+  if (item->is_reset_score) {
+    prv_reset_push();
+    return;
+  }
+  if (item->is_hypo_threshold) {
+    prv_threshold_edit(toggle);
+    return;
+  }
+  prv_item_toggle(item);
   menu_layer_reload_data(menu);
 }
 
@@ -388,6 +483,8 @@ static void prv_toggle_load(Window *window) {
 
 static void prv_toggle_unload(Window *window) {
   ToggleWindow *toggle = window_get_user_data(window);
+  number_window_destroy(toggle->number);
+  toggle->number = NULL;
   menu_layer_deinit(&toggle->menu);
 }
 
@@ -434,6 +531,7 @@ typedef struct {
   uint8_t feature;                                   //!< nonzero: toggles this feature in place
   const char *(*subtitle)(MinimedSakeAppData *data); //!< NULL: no subtitle
   void (*select)(MinimedSakeAppData *data);
+  bool submenu; //!< opens a list of settings: drawn with an arrow
 } RootItem;
 
 static void prv_log_select(MinimedSakeAppData *data) {
@@ -475,6 +573,7 @@ static const ToggleItem s_hypo_items[] = {
   {"Enabled", true, MINIMED_FEATURE_HYPO},
   {"Alert", false, MINIMED_ALERT_HYPO_MODEL},
   {"Alert in DND", false, MINIMED_ALERT_HYPO_DND_BYPASS},
+  {"Alert and band at", false, 0, true},
 };
 static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
 
@@ -482,13 +581,41 @@ static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
 static const char *prv_hypo_subtitle(MinimedSakeAppData *data) {
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR))
     return "Needs predictor";
-  return prv_item_on(&s_hypo_items[0]) ? "On" : "Off";
+  if (!prv_item_on(&s_hypo_items[0]))
+    return "Disabled";
+  snprintf(data->hypo_summary, sizeof(data->hypo_summary), "Active, at %u%%",
+           (unsigned)minimed_settings_get_hypo_treat_pct());
+  return data->hypo_summary;
 }
 
 static void prv_hypo_select(MinimedSakeAppData *data) {
   prv_toggle_push(&data->toggle, &s_hypo);
 }
 #endif
+
+#ifdef CONFIG_MINIMED_PREDICTOR
+static const ToggleItem s_predictor_items[] = {
+  {"Enabled", true, MINIMED_FEATURE_PREDICTOR},
+  {"Reset score", false, 0, false, true},
+};
+static const ToggleList s_predictor = {s_predictor_items, ARRAY_LENGTH(s_predictor_items)};
+
+static const char *prv_predictor_subtitle(MinimedSakeAppData *data) {
+  return minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR) ? "On" : "Off";
+}
+
+static void prv_predictor_select(MinimedSakeAppData *data) {
+  prv_toggle_push(&data->toggle, &s_predictor);
+}
+#endif
+
+static const char *prv_unit_subtitle(MinimedSakeAppData *data) {
+  return minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L";
+}
+
+static void prv_unit_select(MinimedSakeAppData *data) {
+  minimed_settings_set_unit_mgdl(!minimed_settings_get_unit_mgdl());
+}
 
 static void prv_forget_select(MinimedSakeAppData *data) {
   prv_forget_push();
@@ -499,24 +626,39 @@ static void prv_stats_select(MinimedSakeAppData *data) {
 }
 
 static const RootItem s_root_items[] = {
-  {"Log", 0, NULL, prv_log_select},
   {"Stats", 0, NULL, prv_stats_select},
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
-  {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select},
+  {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
+  {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
   {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
   {"Sensor alert", MINIMED_FEATURE_SENSOR_ALERT},
   {"Tank alert", MINIMED_FEATURE_TANK_ALERT},
 #ifdef CONFIG_MINIMED_HYPO
-  {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select},
+  {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select, true},
 #endif
 #ifdef CONFIG_MINIMED_PREDICTOR
-  {"Predictor", MINIMED_FEATURE_PREDICTOR},
+  {"Predictor", 0, prv_predictor_subtitle, prv_predictor_select, true},
 #endif
+  {"Log", 0, NULL, prv_log_select},
   {"Forget pump", 0, NULL, prv_forget_select},
 };
 
 static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *context) {
   return ARRAY_LENGTH(s_root_items);
+}
+
+// A chevron at the right edge of a row that opens a list of settings.
+static void prv_draw_chevron(GContext *ctx, const Layer *cell) {
+  const GRect bounds = layer_get_bounds_by_value(cell);
+  const int16_t x = bounds.size.w - 12;
+  const int16_t y = bounds.size.h / 2;
+  graphics_context_set_stroke_color(
+      ctx, menu_cell_layer_is_highlighted(cell)
+               ? gcolor_legible_over(shell_prefs_get_theme_highlight_color())
+               : GColorBlack);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, GPoint(x, y - 5), GPoint(x + 5, y));
+  graphics_draw_line(ctx, GPoint(x + 5, y), GPoint(x, y + 5));
 }
 
 static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
@@ -528,6 +670,9 @@ static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
     subtitle = item->subtitle(context);
   }
   menu_cell_basic_draw(ctx, cell, item->title, subtitle, NULL);
+  if (item->submenu) {
+    prv_draw_chevron(ctx, cell);
+  }
 }
 
 static void prv_root_select(MenuLayer *menu, MenuIndex *index, void *context) {

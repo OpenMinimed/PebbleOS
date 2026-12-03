@@ -41,7 +41,17 @@ typedef struct {
   float rate_u_per_h;                     //!< manual-mode basal rate carried forward
   uint32_t rate_ts;                        //!< the time up to which it has been counted
   uint32_t ins_since;                      //!< insulin is complete from here on; 0 = unknown
+  uint32_t carb_since;     //!< the hourly carbs are complete from here (a restored ring); 0 = ins_since
+  uint32_t carb_saved_at;  //!< when the restored ring was saved; 0 = none, or already checked
 } MinimedStats;
+
+//! The hourly carbohydrate ring as the firmware keeps it across a reboot.
+typedef struct {
+  uint32_t head;      //!< slot index of the newest hourly slot
+  uint32_t since;     //!< the ring is complete from here on
+  uint32_t saved_at;  //!< when it was written
+  uint16_t h[MINIMED_STATS_CARB_SLOTS];
+} MinimedStatsCarbSnap;
 
 typedef struct {
   uint16_t glucose_n;   //!< readings in the window
@@ -71,6 +81,14 @@ void minimed_stats_add_micro(MinimedStats *st, uint32_t ts, float units);
 //! Carbohydrates entered at `ts`, in grams. The average counts whole days back from now, so meals
 //! at different times of the day weigh the same.
 void minimed_stats_add_carbs(MinimedStats *st, uint32_t ts, uint16_t grams);
+//! Only the 24-hour slots: for a meal whose hour is already in a restored ring.
+void minimed_stats_add_carbs_window(MinimedStats *st, uint32_t ts, uint16_t grams);
+//! Copy the hourly ring out. False while there is nothing worth keeping.
+bool minimed_stats_carb_export(const MinimedStats *st, uint32_t now, MinimedStatsCarbSnap *out);
+//! Take a ring back. False, and nothing taken, for a snapshot that cannot be right.
+bool minimed_stats_carb_import(MinimedStats *st, uint32_t now, const MinimedStatsCarbSnap *snap);
+//! Drop a restored ring, for example for another pump.
+void minimed_stats_carb_discard(MinimedStats *st);
 
 //! The manual-mode basal rate from `ts` on (U/h); 0 when the algorithm delivers basal.
 void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h);

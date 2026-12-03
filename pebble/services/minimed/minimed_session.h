@@ -19,6 +19,7 @@ void minimed_session_handle_event(const MinimedEvent *event);
 
 #define MINIMED_STATS_UNKNOWN_PCT 0xFF
 #define MINIMED_STATS_UNKNOWN_MIN INT32_MIN
+#define MINIMED_STATS_UNKNOWN_AGE UINT32_MAX
 
 //! What the app's stats view shows, gathered in one call.
 typedef struct {
@@ -29,7 +30,13 @@ typedef struct {
   int32_t set_age_min;     //!< since the infusion set was started, or unknown
   int32_t reservoir_mu;    //!< milli-units, or MINIMED_STATS_UNKNOWN_MIN
   int32_t tank_min;        //!< minutes the reservoir lasts at the day's insulin, or unknown
+  uint32_t server_sync_age_s; //!< seconds since the history server last answered, or unknown
+  int32_t pred_first_min;     //!< minutes until the first forecast can be scored, 0 if none waits
 } MinimedStatsView;
+
+//! The history server's newest stored sequence number, as the watchface passes it on. Safe from
+//! any task. Without CONFIG_MINIMED_EXPORT it does nothing.
+void minimed_session_export_cursor(uint32_t server_last_seq);
 
 //! Fill `out` from the session's current state. Safe from the app task.
 void minimed_session_get_stats(MinimedStatsView *out);

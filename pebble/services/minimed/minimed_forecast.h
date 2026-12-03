@@ -15,6 +15,13 @@
 
 #ifdef CONFIG_MINIMED_PREDICTOR
 
+//! Load the running score kept across reboots. Call once, from the MiniMed task.
+void minimed_forecast_init(void);
+
+//! Clear the running score (RMSE, carry-forward RMSE, count), in the file too. Callable from the
+//! app task; the MiniMed task does the work at its next reading.
+void minimed_forecast_reset_score(void);
+
 //! A new live reading: score the forecast that came due, then forecast again.
 void minimed_forecast_reading(uint32_t ts, int32_t mgdl, const char *bg_str);
 
@@ -32,6 +39,8 @@ void minimed_forecast_unprime(void);
 
 #else
 
+static inline void minimed_forecast_init(void) {}
+static inline void minimed_forecast_reset_score(void) {}
 static inline void minimed_forecast_reading(uint32_t ts, int32_t mgdl, const char *bg_str) {}
 static inline void minimed_forecast_event(uint32_t ts, MinimedHistEventKind kind, float value) {}
 static inline void minimed_forecast_backfill_begin(void) {}

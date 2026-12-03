@@ -45,6 +45,11 @@ void minimed_sake_sender_add_graph_point(uint32_t timestamp, int32_t mgdl);
 void minimed_sake_sender_backfill_graph(const uint32_t *timestamps, const int16_t *mgdl,
                                         uint8_t count);
 
+//! One batch of raw history records for the history server (KEY_EXPORT_BATCH), for a watchface
+//! that announced CAP_HISTORY_EXPORT; dropped otherwise. The batch is copied. Safe from any task;
+//! the actual send runs on KernelMain. Returns false if no watchface can take it now.
+bool minimed_sake_sender_send_export(const uint8_t *batch, uint16_t len);
+
 //! The predicted glucose 30 minutes after the current reading, mg/dL (KEY_PREDICTED_BG). `valid`
 //! false clears it: the key is then omitted, and the watchface falls back to its own extrapolation.
 //! Safe to call from the BT host task; the actual send runs on KernelMain.
@@ -78,6 +83,18 @@ void minimed_sake_sender_forget_entries(uint32_t from_ts, uint32_t to_ts);
 //! the regime the model was fit for. Sent only to a watchface that announced CAP_HYPO. Safe to
 //! call from the BT host task; the actual send runs on KernelMain.
 void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_pct);
+
+//! How the history export stands (EXPORT_STATE_*), for the watchface's sync icon. Sent with the
+//! next state push, and only to a watchface that announced CAP_HISTORY_EXPORT.
+void minimed_sake_sender_send_export_state(uint8_t state);
+
+//! The unit of the glucose numbers (GLUCOSE_UNIT_*). Sent with the next state push, and only to a
+//! watchface that announced CAP_GLUCOSE_UNIT.
+void minimed_sake_sender_send_glucose_unit(uint8_t unit);
+
+//! False while another app is in front of the watchface that announced itself: the phone script
+//! that uploads the history runs only for the foreground watchface. True when none announced.
+bool minimed_sake_sender_export_host_in_front(void);
 
 //! Latest insulin-on-board for the watchface, e.g. "2.5" (pre-formatted display string, IU). The
 //! watchface adds the unit. Stored like the BG value, but does NOT advance the BG

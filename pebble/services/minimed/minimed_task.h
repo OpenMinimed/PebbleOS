@@ -26,6 +26,7 @@ typedef enum {
   MinimedEventNotify,     //!< notification or indication on `chr`
   MinimedEventGattDone,   //!< a read, write or subscribe with `tag` finished; reads carry data
   MinimedEventTimer,      //!< timer `tag` fired
+  MinimedEventExportCursor, //!< the history server's newest sequence number, u32 LE in `data`
 } MinimedEventType;
 
 typedef struct {

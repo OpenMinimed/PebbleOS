@@ -46,43 +46,47 @@
                                  // factors in overtreatment risk) reads as ambiguous on its own.
 #define KEY_MEAL_LIST 1003      // blob: every meal still inside the graph window, not just the
                                  // latest. [count u8][(timestamp u32 LE)(grams u16 LE)] x count
-#define KEY_SETTINGS_ALERTS 1005 // uint8, SETTINGS_ALERT_* bitmask (watchface -> sender): which
-                                 // pump alert categories should pop up on the watch. Sent as part
-                                 // of the capability announcement, so an old sender that doesn't
-                                 // recognise the key just ignores it (ignores everything, in fact)
-                                 // and keeps its own last-known/default value.
-#define KEY_SETTINGS_FEATURES 1006 // uint8, SETTINGS_FEATURE_* bitmask (watchface -> sender): which
-                                   // expensive-to-compute features to run at all, not just whether
-                                   // to send/show the result -- CAP_* alone only silences the send.
-                                   // Sent alongside KEY_SETTINGS_ALERTS; same ignore-if-unknown and
-                                   // keep-last-value rules.
+// Keys 1005 and 1006 were KEY_SETTINGS_ALERTS and KEY_SETTINGS_FEATURES (watchface -> sender).
+// They are not used any more: the alert and feature settings live in the MiniMed app on the watch,
+// and the sender ignores them. The numbers stay reserved.
 #define KEY_PUMP_LINK_STATE 1007 // uint8, PUMP_LINK_* below: how far the pump link is. A
                                  // watchface that announces CAP_PUMP_LINK_STATE gets this next to
                                  // KEY_PUMP_CONNECTED, which stays 1 from PUMP_LINK_UP on.
 #define KEY_BG_ENTRY_LIST 1008 // blob: fingerstick BGs entered on the pump, inside the graph window.
                                // [count u8][(timestamp u32 LE)(mg/dL u16 LE)] x count, oldest first
+#define KEY_EXPORT_BATCH 1009  // blob (sender -> watchface): raw pump history records for the
+                               // history server. [version u8 = 1][count u8][pump clock u32 LE,
+                               // seconds since 2000-01-01, 0 if unknown][UTC u32 LE]
+                               // then count x [length u8][record], records in sequence order.
+                               // The watchface hands it to the phone side unchanged.
+#define KEY_EXPORT_CURSOR 1010 // uint32 (watchface -> sender): the newest sequence number the
+                               // server has stored. Sent with the announcement keys, after every
+                               // answer of the server and when the watchface starts. The sender
+                               // then reads the pump's log after it. Needs CAP_HISTORY_EXPORT.
+#define KEY_EXPORT_STATE 1011  // uint8 (sender -> watchface), EXPORT_STATE_* below: how the history
+                               // export stands, for a sync icon. Sent with the state keys, only to a
+                               // watchface that announces CAP_HISTORY_EXPORT.
+
+#define KEY_GLUCOSE_UNIT 1012  // uint8 (sender -> watchface), GLUCOSE_UNIT_* below: the unit of the
+                               // numbers the sender writes as text (KEY_BG_STRING), so the
+                               // watchface writes its own the same way. Sent with the state keys,
+                               // only to a watchface that announces CAP_GLUCOSE_UNIT. Without it
+                               // the numbers are mmol/L. The graph and prediction stay mg/dL.
+
+// Values of KEY_GLUCOSE_UNIT.
+#define GLUCOSE_UNIT_MMOL 0 // mmol/L, one decimal: "5.3"
+#define GLUCOSE_UNIT_MGDL 1 // mg/dL, a whole number: "96"
+
+// Values of KEY_EXPORT_STATE.
+#define EXPORT_STATE_SYNCED 0  // the server has every record of the pump: show nothing
+#define EXPORT_STATE_SYNCING 1 // records are on their way
+#define EXPORT_STATE_ERROR 2   // the server lacks records and has taken none for a few minutes
 
 // Values of KEY_PUMP_LINK_STATE. A link that is up but has not finished the pump's handshake
 // delivers no data yet, so it should not look like a working connection.
 #define PUMP_LINK_OFFLINE 0 // no pump link
 #define PUMP_LINK_UP 1      // link up, handshake not done (yet)
 #define PUMP_LINK_READY 2   // handshake done, data flows
-
-// Alert visibility bitmask for KEY_SETTINGS_ALERTS, watchface -> sender. Configured on the phone
-// (the watchapp's Settings page); the sender falls back to SETTINGS_ALERT_LOW and
-// SETTINGS_ALERT_HYPO_MODEL until the first announcement carries a value.
-#define SETTINGS_ALERT_LOW 0x01   // predicted-low, low, and severe-low pump alerts
-#define SETTINGS_ALERT_OTHER 0x02 // every other pump alert (reservoir, battery, sensor, SmartGuard, ...)
-#define SETTINGS_ALERT_HYPO_MODEL 0x04 // the sender's own alert when its hypo model reaches TREAT
-#define SETTINGS_ALERT_HYPO_DND_BYPASS 0x08 // let the hypo TREAT alert (only) ring through Quiet
-                                             // Time/Do Not Disturb instead of being hidden with
-                                             // everything else. Defaults on: a predicted low is a
-                                             // safety alert, not a notification.
-
-// Feature-enable bitmask for KEY_SETTINGS_FEATURES, watchface -> sender. Defaults to
-// SETTINGS_FEATURE_HYPO on (the model's own decision, unchanged from before this key existed)
-// until the first announcement says otherwise.
-#define SETTINGS_FEATURE_HYPO 0x01 // run the hypo (treat-or-wait) model at all
 
 // Capability bits
 #define CAP_BG 0x01
@@ -99,6 +103,8 @@
 #define CAP_MEAL_LIST 0x80000  // watchface understands KEY_MEAL_LIST (else only the latest meal)
 #define CAP_PUMP_LINK_STATE 0x100000 // watchface understands KEY_PUMP_LINK_STATE
 #define CAP_BG_ENTRIES 0x200000      // watchface understands KEY_BG_ENTRY_LIST
+#define CAP_HISTORY_EXPORT 0x400000  // watchface forwards KEY_EXPORT_BATCH and sends KEY_EXPORT_CURSOR
+#define CAP_GLUCOSE_UNIT 0x800000    // watchface understands KEY_GLUCOSE_UNIT
 
 // Trend arrow indices
 #define TREND_UNKNOWN 0

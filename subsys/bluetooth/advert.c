@@ -199,7 +199,7 @@ static void prv_log_conn_params(const struct ble_gap_conn_desc *desc) {
   snprintf(line, sizeof(line), "prm %ums lat%u sv%ums",
            (unsigned)(desc->conn_itvl * BLE_HCI_CONN_ITVL / 1000), (unsigned)desc->conn_latency,
            (unsigned)(desc->supervision_timeout * BLE_HCI_CONN_SPVN_TMO_UNITS));
-  minimed_sake_log_evt(line);
+  PBL_LOG_INFO("minimed: %s", line); // flash only: the battery work reads it, the ring does not
 }
 #endif
 
@@ -565,7 +565,7 @@ static void prv_handle_mtu_change_event(struct ble_gap_event *event) {
   if (event->mtu.conn_handle == s_sake_conn_handle) {
     char line[32];
     snprintf(line, sizeof(line), "mtu %u ch%u", event->mtu.value, event->mtu.channel_id);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: %s", line);
   }
 #endif
   struct pbl_bt_gatt_device_mtu_update_event mtu_update_event = {.mtu = event->mtu.value};
@@ -587,7 +587,7 @@ static void prv_handle_subscription_event(struct ble_gap_event *event) {
     snprintf(line, sizeof(line), "sub a%u r%u n%u>%u i%u>%u", event->subscribe.attr_handle,
              event->subscribe.reason, event->subscribe.prev_notify, event->subscribe.cur_notify,
              event->subscribe.prev_indicate, event->subscribe.cur_indicate);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: %s", line);
   }
   minimed_sake_handle_subscribe(event->subscribe.conn_handle, event->subscribe.attr_handle,
                                 event->subscribe.cur_notify);
@@ -632,7 +632,7 @@ static void prv_handle_notification_tx_event(struct ble_gap_event *event) {
     char line[32];
     snprintf(line, sizeof(line), "ntx a%u st%d i%u", event->notify_tx.attr_handle,
              event->notify_tx.status, event->notify_tx.indication);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: %s", line);
   }
 #endif
 }

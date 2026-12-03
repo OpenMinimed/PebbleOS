@@ -213,7 +213,7 @@ static void prv_pump_advert_rebuild(void) {
     char line[32];
     snprintf(line, sizeof(line), "adv job FE8%c len%u", s_pump_paired ? '1' : '2',
              s_pump_ad.ad.ad_data_length);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: %s", line);
   } else {
     minimed_sake_log_evt("pump adv job FAIL");
   }
@@ -375,16 +375,12 @@ static int prv_sake_port_access(uint16_t conn_handle, uint16_t attr_handle,
       break;
     }
   }
-  PBL_LOG_INFO("minimed: pump WRITE conn=%d len=%u%s [%02x %02x %02x %02x]", conn_handle, len,
+  PBL_LOG_DBG("minimed: pump WRITE conn=%d len=%u%s [%02x %02x %02x %02x]", conn_handle, len,
                all_zero ? " (all-zero)" : "", buf[0], buf[1], buf[2], buf[3]);
   char line[32];
   if (all_zero) {
-    // The first (stage 0) write is the milestone that proved the initial implementation; keep its
-    // distinct report.
     minimed_sake_report(MinimedSakeStageWrote);
   }
-  snprintf(line, sizeof(line), "wrote %u:%02x %02x %02x %02x", len, buf[0], buf[1], buf[2], buf[3]);
-  minimed_sake_log_evt(line);
 
   if (!s_keydb_ok) {
     return 0; // no key DB -> stay inert (initial implementation behavior: log the write, don't
@@ -397,8 +393,7 @@ static int prv_sake_port_access(uint16_t conn_handle, uint16_t attr_handle,
   int stage = s_server.stage;
   if (r == SAKE_RESULT_MSG) {
     prv_defer_notify(conn_handle, reply, 30);
-    snprintf(line, sizeof(line), "sent reply (st%d)", stage);
-    minimed_sake_log_evt(line);
+    PBL_LOG_DBG("minimed: sent reply (st%d)", stage);
   } else if (r == SAKE_RESULT_DONE) {
     prv_set_pump_paired(true);  // pump is bonded now -> advertise FE81 (reconnect) from here on
     struct ble_gap_conn_desc d; // remember who the pump is, for the v29 PUMP/phone conn label
@@ -519,9 +514,11 @@ static void prv_notify_cb(struct ble_npl_event *ev) {
     return;
   }
   int rc = ble_gatts_notify_custom(s_notify_conn, s_sake_port_val_handle, om);
-  char line[24];
-  snprintf(line, sizeof(line), "notify rc=0x%04x", (uint16_t)rc);
-  minimed_sake_log_evt(line);
+  if (rc != 0) {
+    char line[24];
+    snprintf(line, sizeof(line), "notify rc=0x%04x", (uint16_t)rc);
+    minimed_sake_log_evt(line);
+  }
 }
 
 uint16_t minimed_sake_port_val_handle(void) {

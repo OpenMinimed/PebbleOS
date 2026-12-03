@@ -20,6 +20,8 @@ typedef struct {
   uint8_t version;
   uint32_t caps;       //!< CAP_* bitfield from pebble_glucose_protocol.h
   uint8_t graph_hours; //!< 0 = no graph wanted, or the key was absent
+  bool has_export_cursor; //!< KEY_EXPORT_CURSOR was present: this is the server's answer
+  uint32_t export_cursor; //!< the newest sequence number the history server stored
 } MinimedGlucoseAnnounce;
 
 //! Parse `len` bytes of serialized dictionary. Returns false (leaving *out zeroed) for anything

@@ -9,7 +9,10 @@
 #include "kernel/event_loop.h"
 #include "minimed_glucose_announce.h"
 #include "minimed_graph.h"
+#include "minimed_export.h"
+#include "minimed_session.h"
 #include <pbl/pp/protocol.h>
+#include <pbl/pp/send.h>
 #include <pbl/pp/transport.h>
 #include "pbl/util/size.h"
 #include <pbl/kernel/mutex.h>
@@ -101,6 +104,8 @@ static uint8_t s_trend_arrow; // one of the TREND_* constants; only meaningful i
 static bool s_hypo_valid;     // false = not in the falling-low regime the hypo model was fit for
 static uint8_t s_hypo_pct;    // treat-or-wait score, 0-100; only meaningful if s_hypo_valid
 static uint8_t s_hypo_p_low;  // P(nadir < 70), 0-100; the watchface's displayed confidence number
+static uint8_t s_export_state; // EXPORT_STATE_*, for the watchface's sync icon
+static uint8_t s_glucose_unit; // GLUCOSE_UNIT_*
 
 // Every meal still inside the graph window, not just the newest -- KEY_MEAL_LIST. Kept sorted
 // oldest-first by timestamp so eviction (dropping the globally oldest once full) and picking the
@@ -319,7 +324,7 @@ static void prv_push_bg_cb(void *unused) {
   // watchface's app-inbox when the watchface is busy or not foreground.
   const uint32_t now = (uint32_t)pbl_uptime_ticks();
   if (s_last_push_ticks != 0 && (now - s_last_push_ticks) < PUSH_COALESCE_MS) {
-    PBL_LOG_INFO("wf push: dropped, within coalesce window");
+    PBL_LOG_DBG("wf push: dropped, within coalesce window");
     return;
   }
   s_last_push_ticks = now;
@@ -354,7 +359,7 @@ static void prv_push_bg_cb(void *unused) {
   } else {
     const Uuid *fg = prv_claimed_uuid();
     if (uuid_equal(fg, &s_no_claim_uuid)) {
-      PBL_LOG_INFO("wf push: dropped, foreground is not a glucose watchface");
+      PBL_LOG_DBG("wf push: dropped, foreground is not a glucose watchface");
       return; // not a watchface, or one we already know isn't ours
     }
     target = *fg;
@@ -440,6 +445,15 @@ static void prv_push_bg_cb(void *unused) {
     res |= dict_write_uint16(&iter, KEY_PREDICTED_BG, s_pred_mgdl);
     n++;
   }
+  if (caps & CAP_GLUCOSE_UNIT) {
+    res |= dict_write_uint8(&iter, KEY_GLUCOSE_UNIT, s_glucose_unit);
+    n++;
+  }
+  // Like the link state, a real value from boot: not gated on have_bg.
+  if (caps & CAP_HISTORY_EXPORT) {
+    res |= dict_write_uint8(&iter, KEY_EXPORT_STATE, s_export_state);
+    n++;
+  }
   if (have_bg && s_hypo_valid && (caps & CAP_HYPO)) {
     res |= dict_write_uint8(&iter, KEY_HYPO_TREAT_PCT, s_hypo_pct);
     res |= dict_write_uint8(&iter, KEY_HYPO_P_LOW_PCT, s_hypo_p_low);
@@ -470,7 +484,7 @@ static void prv_push_bg_cb(void *unused) {
     n++;
   }
   if (n == 0) {
-    PBL_LOG_INFO("wf push: dropped, nothing to send");
+    PBL_LOG_DBG("wf push: dropped, nothing to send");
     return; // a watchface that announced nothing we can currently supply
   }
   if (res != DICT_OK) {
@@ -493,10 +507,88 @@ static void prv_ack_and_resend_cb(void *ctx) {
     .header = {.command = CMD_ACK, .transaction_id = (uint8_t)(uintptr_t)ctx},
   };
   prv_inject(sizeof(*ack));
-  minimed_sake_log_evt("wf ready ping");
+  PBL_LOG_DBG("minimed: wf ready ping");
   s_last_push_ticks = 0; // a resend request: do not let the coalesce swallow it
   s_bg_dirty = true;     // and send the graph again with the rest
   prv_push_bg_cb(NULL);
+}
+
+// KernelMain only. ACK a message that only carried the history server's answer, so the watchface
+// outbox succeeds. Nothing is resent: the watchface already has the state it showed.
+static void prv_ack_cb(void *ctx) {
+  AppMessageAck *ack = (AppMessageAck *)FRAME_PAYLOAD;
+  *ack = (AppMessageAck){
+    .header = {.command = CMD_ACK, .transaction_id = (uint8_t)(uintptr_t)ctx},
+  };
+  prv_inject(sizeof(*ack));
+}
+
+#ifdef CONFIG_MINIMED_EXPORT
+// The batch waits here for KernelMain. One batch is in flight at most, and the session sends the
+// next one only after the server answered, so a second copy never overwrites an unsent one in
+// normal use; a resend of the same batch writes the same bytes.
+static uint8_t s_export_blob[MINIMED_EXPORT_BATCH_MAX];
+static uint16_t s_export_len;
+// Its own transaction numbers, high up, and never the one the watchface used last or will use next,
+// so the phone's ACK for a batch cannot pass for one the watchface is waiting for. The watchface
+// only sees an unknown ACK and drops it.
+static uint8_t s_export_txn;
+static uint8_t s_wf_txn; // the transaction number of the watchface's latest message
+
+// KernelMain only. The batch does not go to the watchface: the watchface cannot send to the
+// phone side while the loopback holds its session. It goes to the phone itself, as an AppMessage
+// of the watchface's UUID, which the Pebble app hands to the watchface's JavaScript. With no phone
+// there is no system session and nothing is sent; the session sends the batch again later.
+static void prv_export_cb(void *unused) {
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT)) {
+    return;
+  }
+  struct pbl_pp_session *phone = pbl_pp_session_get_system();
+  if (phone == NULL) {
+    PBL_LOG_DBG("export: no phone session");
+    return;
+  }
+  static uint8_t s_msg[offsetof(AppMessagePush, dictionary) + MINIMED_EXPORT_BATCH_MAX + 16];
+  AppMessagePush *push = (AppMessagePush *)s_msg;
+  uint8_t txn;
+  do {
+    txn = (uint8_t)(0x80 | (s_export_txn++ & 0x7F));
+  } while (txn == s_wf_txn || txn == (uint8_t)(s_wf_txn + 1));
+  *push = (AppMessagePush){
+    .header = {.command = CMD_PUSH, .transaction_id = txn},
+    .uuid = s_target_uuid,
+  };
+  DictionaryIterator iter;
+  DictionaryResult res = dict_write_begin(&iter, (uint8_t *)&push->dictionary,
+                                          sizeof(s_msg) - offsetof(AppMessagePush, dictionary));
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  res |= dict_write_data(&iter, KEY_EXPORT_BATCH, s_export_blob, s_export_len);
+  pbl_mutex_unlock(&s_list_lock);
+  if (res != DICT_OK) {
+    minimed_sake_log_evt("export dict fail");
+    return;
+  }
+  const size_t len = offsetof(AppMessagePush, dictionary) + dict_write_end(&iter);
+  const int rc = pbl_pp_send(phone, APP_MESSAGE_ENDPOINT_ID, s_msg, len, 0);
+  PBL_LOG_DBG("export: batch len=%u rc=%d", (unsigned)s_export_len, rc);
+}
+#endif
+
+bool minimed_sake_sender_send_export(const uint8_t *batch, uint16_t len) {
+#ifdef CONFIG_MINIMED_EXPORT
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT) || len == 0 ||
+      len > sizeof(s_export_blob)) {
+    return false;
+  }
+  pbl_mutex_lock(&s_list_lock, PBL_FOREVER);
+  memcpy(s_export_blob, batch, len);
+  s_export_len = len;
+  pbl_mutex_unlock(&s_list_lock);
+  launcher_task_add_callback(prv_export_cb, NULL);
+  return true;
+#else
+  return false;
+#endif
 }
 
 // KernelMain only. NACK a message that was not an announcement, so the app sees its send fail
@@ -526,6 +618,9 @@ static void prv_handle_watchface_push(uint8_t txn, const Uuid *uuid, const uint8
     return;
   }
   // Confirmed. Everything we send from here on is addressed and shaped by this announcement.
+#ifdef CONFIG_MINIMED_EXPORT
+  s_wf_txn = txn;
+#endif
   s_target_uuid = *uuid;
   s_have_target = true;
   if (announce.caps != s_caps || announce.graph_hours != s_graph_hours) {
@@ -540,6 +635,12 @@ static void prv_handle_watchface_push(uint8_t txn, const Uuid *uuid, const uint8
   // returning to a watchface relaunches it and re-announces.
   if (s_have_not_glucose && uuid_equal(uuid, &s_not_glucose_uuid)) {
     s_have_not_glucose = false;
+  }
+  if (announce.has_export_cursor) {
+    // The server's answer: not a launch, so no state is sent again.
+    minimed_session_export_cursor(announce.export_cursor);
+    launcher_task_add_callback(prv_ack_cb, (void *)(uintptr_t)txn);
+    return;
   }
   launcher_task_add_callback(prv_ack_and_resend_cb, (void *)(uintptr_t)txn);
 }
@@ -819,6 +920,31 @@ void minimed_sake_sender_send_hypo(bool valid, uint8_t treat_pct, uint8_t p_low_
   s_hypo_pct = pct;
   s_hypo_p_low = p_low;
   s_dirty = true;
+}
+
+void minimed_sake_sender_send_export_state(uint8_t state) {
+  // Same lock-free discipline as the other setters.
+  if (s_export_state == state) {
+    return;
+  }
+  s_export_state = state;
+  s_dirty = true;
+}
+
+void minimed_sake_sender_send_glucose_unit(uint8_t unit) {
+  if (s_glucose_unit == unit) {
+    return;
+  }
+  s_glucose_unit = unit;
+  s_dirty = true;
+}
+
+bool minimed_sake_sender_export_host_in_front(void) {
+  if (!s_have_target || !(s_caps & CAP_HISTORY_EXPORT)) {
+    return true;
+  }
+  const PebbleProcessMd *fg = app_manager_get_current_app_md();
+  return fg && uuid_equal(&fg->uuid, &s_target_uuid);
 }
 
 void minimed_sake_sender_send_trend_arrow(bool valid, uint8_t trend) {

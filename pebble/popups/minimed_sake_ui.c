@@ -38,6 +38,7 @@ static bool s_auto_dual_armed;  // the boot timer was started (once per boot)
 static uint32_t s_pred_rmse_x10;
 static uint32_t s_pred_cf_x10;
 static uint32_t s_pred_count;
+static uint32_t s_pred_first_due;
 
 static PBL_MUTEX_DEFINE(s_log_lock); // leaf lock: writers come from several tasks
 
@@ -103,6 +104,11 @@ void minimed_sake_log(const char *msg) {
 // on every reconnect, so a night of dropouts is a night of buzzing -- and these are raw vibes_*
 // calls that ignore Quiet Time. The on-watch log is the debugging channel.
 void minimed_sake_report(MinimedSakeStage stage) {
+  // Subscribed and the pump's first write are steps of every handshake: flash at debug level only.
+  if (stage == MinimedSakeStageSubscribed || stage == MinimedSakeStageWrote) {
+    PBL_LOG_DBG("minimed: %s", prv_stage_text(stage));
+    return;
+  }
   minimed_sake_log_evt(prv_stage_text(stage));
 }
 
@@ -118,6 +124,14 @@ void minimed_sake_set_pred_score(uint32_t rmse_x10, uint32_t cf_x10, uint32_t co
   s_pred_rmse_x10 = rmse_x10;
   s_pred_cf_x10 = cf_x10;
   s_pred_count = count;
+}
+
+void minimed_sake_set_pred_first_due(uint32_t due) {
+  s_pred_first_due = due;
+}
+
+uint32_t minimed_sake_get_pred_first_due(void) {
+  return s_pred_first_due;
 }
 
 void minimed_sake_get_pred_score(uint32_t *rmse_x10, uint32_t *cf_x10, uint32_t *count) {

@@ -15,13 +15,16 @@
 #include <pbl/services/time.h>
 #include <pbl/kernel/malloc.h>
 #include "minimed_annunciation.h"
+#include "minimed_carb_store.h"
 #include "minimed_basal_iob.h"
 #include "minimed_forecast.h"
 #include "minimed_history.h"
+#include "minimed_export.h"
 #include "minimed_idd_flags.h"
 #include "minimed_iob.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
+#include "minimed_glucose_format.h"
 #include "minimed_stats.h"
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
@@ -129,6 +132,7 @@ static bool s_push_mode; // false until the first indication of this connection 
 #define PEND_TAS    0x10
 #define PEND_ANNUNC 0x20
 #define PEND_SENSOR_START 0x40
+#define PEND_EXPORT 0x80 // one window of the pump log for the history server
 static uint8_t s_pending;
 static uint8_t s_op;
 static uint64_t s_reset_flags; // union of received 0x101 flags awaiting a Reset Status write
@@ -358,6 +362,11 @@ static uint32_t s_session_start_utc;
 static MinimedStats s_stats;
 static PBL_MUTEX_DEFINE(s_stats_lock);
 static uint32_t s_stats_hwm_seq; // the newest insulin record counted
+// The newest meal in the hourly carb ring, which a reboot keeps: records up to it are in the ring
+// already, so the backfill adds them to the 24-hour slots only.
+static uint32_t s_carb_hwm_seq;
+static uint8_t s_carb_live_count; // live readings since the ring was last written
+#define CARB_SAVE_EVERY 12        // one write an hour while the readings flow
 static bool s_stats_ready;       // the first backfill has loaded the insulin history
 static bool s_stats_full_done;   // a full-day read has finished this boot
 static bool s_stats_full_read;   // the read in progress is the full-day one
@@ -494,6 +503,27 @@ static bool prv_stats_offset(int32_t *off) {
   return false;
 }
 
+// Write the hourly carb ring and its newest meal. Takes the stats lock for the copy only.
+static void prv_carb_save(void) {
+  MinimedStatsCarbSnap snap;
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  const bool ok = minimed_stats_carb_export(&s_stats, (uint32_t)pbl_realtime(), &snap);
+  const uint32_t hwm = s_carb_hwm_seq;
+  pbl_mutex_unlock(&s_stats_lock);
+  s_carb_live_count = 0;
+  if (ok) {
+    minimed_carb_store_save(&snap, hwm);
+  }
+}
+
+// After each live reading: the ring goes out about once an hour, which also keeps the time it is
+// known complete up to fresh, and at once after a new meal.
+static void prv_carb_tick(void) {
+  if (s_stats_ready && ++s_carb_live_count >= CARB_SAVE_EVERY) {
+    prv_carb_save();
+  }
+}
+
 static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_add_glucose(&s_stats, ts, mgdl);
@@ -510,7 +540,14 @@ static void prv_stats_insulin(const MinimedHistEvent *ev, uint32_t ts) {
   if (ev->seq > s_stats_hwm_seq) {
     s_stats_hwm_seq = ev->seq;
     if (ev->kind == MinimedHistEventCarbs) {
-      minimed_stats_add_carbs(&s_stats, ts, (uint16_t)(ev->value + 0.5f));
+      const uint16_t grams = (uint16_t)(ev->value + 0.5f);
+      if (ev->seq > s_carb_hwm_seq) {
+        s_carb_hwm_seq = ev->seq;
+        minimed_stats_add_carbs(&s_stats, ts, grams);
+        s_carb_live_count = CARB_SAVE_EVERY; // a new meal: write at the next live reading
+      } else {
+        minimed_stats_add_carbs_window(&s_stats, ts, grams);
+      }
     } else if (ev->kind == MinimedHistEventInsulin) {
       minimed_stats_add_bolus(&s_stats, ts, ev->value);
     } else if (ev->kind == MinimedHistEventMicro) {
@@ -583,6 +620,7 @@ static void prv_parse_and_show(void) {
       s_reading_mgdl = below ? SG_FLOOR_MGDL : SG_CEILING_MGDL;
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       prv_stats_glucose(s_reading_ts, s_reading_mgdl);
+      prv_carb_tick();
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
       prv_forward_trend(flags);
       prv_backfill_maybe_request();
@@ -594,11 +632,11 @@ static void prv_parse_and_show(void) {
     return;
   }
 
-  // mg/dL -> mmol/L to one decimal, rounded. Uses 18.0182 (not the textbook 18.0156): the bridge's
-  // GlucoseFormat picked this constant specifically so the rounded value matches the Medtronic
-  // pump's own display (differs at rounding boundaries, e.g. 100 mg/dL -> 5.5, not 5.6). Scaled
-  // integer math (no float printf on the watch); +90091 = 180182/2 for round-half-up.
-  int32_t tenths = (mgdl * 100000 + 90091) / 180182;
+  // The reading in the unit the user chose, before anything below uses it: the hypo alert's body
+  // and the log lines carry this text.
+  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
+  minimed_glucose_format(s_last_bg_str, sizeof(s_last_bg_str), mgdl, unit_mgdl);
+  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
 
   if (is_new) {
     const uint32_t prev_ts = s_reading_ts;
@@ -609,12 +647,12 @@ static void prv_parse_and_show(void) {
     s_reading_mgdl = mgdl;
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     prv_stats_glucose(s_reading_ts, mgdl);
+    prv_carb_tick();
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
     prv_refill_if_gap(prev_ts, s_reading_ts);
-    snprintf(line, sizeof(line), "*** BG %ld.%ld mmol/L ***", (long)(tenths / 10),
-             (long)(tenths % 10));
+    snprintf(line, sizeof(line), "*** BG %s %s ***", s_last_bg_str, unit_mgdl ? "mg/dL" : "mmol/L");
     // Flash mirror (the ring lines don't reach flash): when readings resume after a sensor
     // state, and at what offset, is otherwise invisible in a dump.
     PBL_LOG_INFO("minimed: BG new %ld mg/dL offset=%u", (long)mgdl, (unsigned)offset);
@@ -624,20 +662,21 @@ static void prv_parse_and_show(void) {
     // letting an RTC step backwards print a nonsense six-digit age.
     const uint32_t now = (uint32_t)pbl_realtime();
     const uint32_t age_min = (now > s_reading_ts) ? (now - s_reading_ts) / 60 : 0;
-    snprintf(line, sizeof(line), "BG %ld.%ld same %lum", (long)(tenths / 10), (long)(tenths % 10),
-             (unsigned long)age_min);
+    snprintf(line, sizeof(line), "BG %s same %lum", s_last_bg_str, (unsigned long)age_min);
     if (minimed_status_bg_invalid()) {
       // The pump has no current glucose (per the status read) and this is just the last stored
       // record re-polled: keep the "---" the status publish sent rather than flipping the stale
       // number back on. A genuinely NEW reading (branch above) always shows.
-      minimed_sake_log(line);
+      PBL_LOG_DBG("minimed: %s", line);
       return;
     }
   }
-  minimed_sake_log(line);
+  if (is_new) {
+    minimed_sake_log(line);
+  } else {
+    PBL_LOG_DBG("minimed: %s", line); // a re-polled reading: the sync summary shows liveness
+  }
 
-  snprintf(s_last_bg_str, sizeof(s_last_bg_str), "%ld.%ld", (long)(tenths / 10),
-           (long)(tenths % 10));
   // Forward to the watchface (no-op if it isn't running). Timestamped when the reading first
   // appeared, not now, so the watchface's "N min ago" reflects the sensor, not our poll.
   minimed_sake_sender_send_bg(s_last_bg_str, s_reading_ts);
@@ -657,7 +696,7 @@ static void prv_parse_iob(void) {
   }
   // Raw milliunits to the flash log: minute-cadence IOB traces from routine dumps are the data
   // for recovering the pump's decay curve (true-IOB investigation, 2026-08-17).
-  PBL_LOG_INFO("minimed: IOB %ld mu", (long)iob_mu);
+  PBL_LOG_DBG("minimed: IOB %ld mu", (long)iob_mu);
 
   // Round milliunits to 0.1 IU. Integer math (no float printf on the watch). Not in the on-watch
   // log: one line a minute pushed everything else out of it.
@@ -826,6 +865,9 @@ static void prv_backfill_finish(void) {
     pbl_mutex_unlock(&s_stats_lock);
     s_stats_ready = true;
     s_stats_full_done = s_stats_full_done || s_stats_full_read;
+    if (s_stats_full_read) {
+      prv_carb_save(); // the ring is now complete from the read's start
+    }
     PBL_LOG_INFO("minimed: stats loaded from %lu, full=%d, hwm seq=%lu",
                  (unsigned long)s_stats_oldest, (int)s_stats_full_read,
                  (unsigned long)s_stats_hwm_seq);
@@ -1045,9 +1087,166 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
   }
 }
 
+#ifdef CONFIG_MINIMED_EXPORT
+// History export: the server's cursor and the pump's log after it, window by window. All state is
+// in s_export; nothing is stored on the watch, the server's cursor is the whole state.
+static MinimedExport s_export;
+static uint32_t s_export_hi;    // last sequence number of the window being read
+static bool s_export_stale;     // the server's cursor changed during the read: drop its result
+static bool s_export_first_read; // the read in flight asks for the pump's oldest record
+static uint32_t s_export_srv_seq;  // the server's newest sequence number, from its latest answer
+static uint32_t s_export_srv_prev; // the same at the previous summary
+static uint32_t s_export_answer_utc; // when the server last answered, for the stats view
+static uint8_t s_export_summary_ticks;
+static uint8_t s_export_nocursor_count;
+
+// The export's state for the watchface's sync icon. Cheap, and the sender sends only a change, so
+// it is called wherever the pump's head or the server's cursor can have moved, and once a minute
+// (the grace period for a slow link is only noticed at the next call).
+static void prv_export_state_publish(void) {
+  if (!minimed_sake_sender_export_host_in_front()) {
+    // The upload runs with the watchface only: no stall, and nothing to show until it is back.
+    minimed_export_pause(&s_export);
+    minimed_sake_sender_send_export_state(MINIMED_EXPORT_STATE_SYNCED);
+    return;
+  }
+  minimed_sake_sender_send_export_state(
+      minimed_export_state(&s_export, s_annunc_have ? s_annunc_seq : 0, (uint32_t)pbl_realtime()));
+}
+
+static void prv_export_send(void) {
+  uint8_t batch[MINIMED_EXPORT_BATCH_MAX];
+  const uint32_t utc = (uint32_t)pbl_realtime();
+  int32_t off;
+  const uint32_t pump_secs = prv_stats_offset(&off) ? (uint32_t)((int32_t)utc + off) : 0;
+  const uint16_t len = minimed_export_encode(&s_export, pump_secs, utc, batch, sizeof(batch));
+  if (len != 0) {
+    minimed_sake_sender_send_export(batch, len);
+  }
+}
+
+// Ask for the next window if the pump has records the server does not. Called when something
+// that can change that happens; a failed read is tried again from the minute tick.
+static void prv_export_maybe_request(void) {
+  prv_export_state_publish();
+  if (!s_link_up || !s_annunc_have || !HAVE(MinimedChrIddRacp) || !HAVE(MinimedChrIddHistory) ||
+      !s_export.have_cursor || s_export.in_flight || s_export.read_to >= s_annunc_seq ||
+      (s_pending & PEND_EXPORT) || s_op == PEND_EXPORT) {
+    return;
+  }
+  prv_request(PEND_EXPORT);
+}
+
+static void prv_export_cursor(uint32_t seq) {
+  s_export_srv_seq = seq;
+  s_export_answer_utc = (uint32_t)pbl_realtime();
+  minimed_export_set_cursor(&s_export, seq);
+  s_export_stale = (s_op == PEND_EXPORT);
+  PBL_LOG_DBG("minimed: export cursor %lu", (unsigned long)seq);
+  prv_export_maybe_request();
+}
+
+static void prv_export_read_done(bool ok) {
+  if (s_export_first_read) {
+    // The oldest record's number is in; the window read that follows starts behind it.
+    s_export_first_read = false;
+    minimed_export_first_done(&s_export);
+    s_export_stale = false;
+    prv_export_maybe_request();
+    return;
+  }
+  if (!ok || s_export_stale) {
+    minimed_export_abort(&s_export);
+    s_export_stale = false;
+    if (ok) {
+      prv_export_maybe_request();
+    }
+    return;
+  }
+  if (minimed_export_finish_read(&s_export, s_export_hi)) {
+    prv_export_send();
+  } else {
+    prv_export_maybe_request(); // an empty window: the next one at once
+  }
+}
+
+// Every EXPORT_SUMMARY_MINUTES: how far the server is behind the pump, and how many records it took
+// since the last summary, to the app log and the flash log.
+#define EXPORT_SUMMARY_MINUTES 5U
+static void prv_export_summary(void) {
+  if (!s_link_up) {
+    return;
+  }
+  if (!s_export.have_cursor) {
+    // No answer from the server since the link came up: say so, but only every sixth summary, as a
+    // watch with no history export set up looks the same.
+    if (s_export_nocursor_count++ % 6 == 0) {
+      minimed_sake_log_evt("sync: no server answer");
+    }
+    return;
+  }
+  s_export_nocursor_count = 0;
+  if (!s_annunc_have) {
+    return;
+  }
+  if (!minimed_sake_sender_export_host_in_front()) {
+    minimed_sake_log_evt("sync paused, other app");
+    return;
+  }
+  const uint32_t srv = s_export_srv_seq;
+  const uint32_t behind_raw = (s_annunc_seq > srv) ? (s_annunc_seq - srv) : 0;
+  const uint32_t moved_raw = (srv > s_export_srv_prev && s_export_srv_prev != 0)
+                                 ? (srv - s_export_srv_prev)
+                                 : 0;
+  s_export_srv_prev = srv;
+  // Five digits is all the line has room for.
+  const unsigned behind = behind_raw > 99999U ? 99999U : (unsigned)behind_raw;
+  const unsigned moved = moved_raw > 99999U ? 99999U : (unsigned)moved_raw;
+  char line[32];
+  if (behind == 0) {
+    snprintf(line, sizeof(line), "sync ok, +%u/%um", moved, EXPORT_SUMMARY_MINUTES);
+  } else if (moved == 0) {
+    snprintf(line, sizeof(line), "sync stalled, %u behind", behind);
+  } else {
+    snprintf(line, sizeof(line), "sync +%u/%um, %u behind", moved, EXPORT_SUMMARY_MINUTES, behind);
+  }
+  minimed_sake_log_evt(line);
+}
+
+// Once a minute: a batch the watchface did not take goes out again, and a failed read is retried.
+static void prv_export_tick(void) {
+  minimed_export_tick(&s_export, s_annunc_have ? s_annunc_seq : 0);
+  prv_export_state_publish();
+  if (s_export.in_flight) {
+    prv_export_send();
+  } else {
+    prv_export_maybe_request();
+  }
+  if (++s_export_summary_ticks >= EXPORT_SUMMARY_MINUTES) {
+    s_export_summary_ticks = 0;
+    prv_export_summary();
+  }
+}
+#endif
+
 // One reassembled history record is complete: advance the cursor, and post a notification for a
 // new, un-silenced annunciation raise (never during the baseline read).
 static void prv_annunc_record_done(void) {
+#ifdef CONFIG_MINIMED_EXPORT
+  if (s_op == PEND_EXPORT) {
+    if (s_export_first_read) {
+      if (s_hist_len >= 6) {
+        minimed_export_set_first(&s_export, (uint32_t)s_hist[2] | ((uint32_t)s_hist[3] << 8) |
+                                                ((uint32_t)s_hist[4] << 16) |
+                                                ((uint32_t)s_hist[5] << 24));
+      }
+    } else {
+      minimed_export_add_record(&s_export, s_hist, s_hist_len);
+    }
+    s_hist_len = 0;
+    return;
+  }
+#endif
   MinimedAnnunciation a;
   const MinimedAnnuncRecord r = minimed_annunciation_parse_record(s_hist, s_hist_len, &a);
   const uint8_t rec_len = s_hist_len;
@@ -1073,7 +1272,7 @@ static void prv_annunc_record_done(void) {
     // Document unparsed event streams (the sensor-change burst) for #16 research. Skipped during a
     // backfill, which reads hundreds of SG records of its own.
     if (!s_backfill_run) {
-      PBL_LOG_INFO("SAKE: hist type=0x%04x seq=%lu len=%u %02x%02x%02x",
+      PBL_LOG_DBG("SAKE: hist type=0x%04x seq=%lu len=%u %02x%02x%02x",
                    (unsigned)(s_hist[0] | (s_hist[1] << 8)), (unsigned long)a.seq, rec_len,
                    s_hist[2], s_hist[3], s_hist[4]);
     }
@@ -1095,7 +1294,7 @@ static void prv_annunc_record_done(void) {
   if (prv_annunc_already_notified(a.id))
     return;
 
-  char name[28];
+  char name[32];
   const char *known = minimed_annunciation_name(a.type);
   if (known != NULL) {
     snprintf(name, sizeof(name), "%s", known);
@@ -1107,7 +1306,7 @@ static void prv_annunc_record_done(void) {
   // "Alert before low (4.2)" -- BG is at most one 5-min cycle old, and the CGM read dispatches
   // before this one on the same push, so on a fresh alert it is usually seconds old. Every other
   // alert just shows its name; the BG isn't relevant to e.g. a reservoir or battery alert.
-  char body[48];
+  char body[52];
   if (s_last_bg_str[0] != '\0' && minimed_annunciation_shows_bg(a.type)) {
     snprintf(body, sizeof(body), "%s (%s)", name, s_last_bg_str);
   } else {
@@ -1181,15 +1380,17 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     // being characterised (Documentation/idd-service.md notes observation contradicting some
     // documented names), and parse is host-tested to round-trip, so this replaces v39's
     // raw-bytes line without losing information.
-    char line[32];
-    snprintf(line, sizeof(line), "0x101 %08x%08x", (unsigned)(flags >> 32), (unsigned)flags);
-    minimed_sake_log(line);
-    PBL_LOG_INFO("minimed: 0x101 push flags=0x%08x%08x (%u plaintext bytes)",
+    PBL_LOG_DBG("minimed: 0x101 push flags=0x%08x%08x (%u plaintext bytes)",
                  (unsigned)(flags >> 32), (unsigned)flags, (unsigned)plain_len);
 
     uint8_t req = 0;
-    if (flags & MINIMED_IDD_FLAG_NEW_CGM)
+    if (flags & MINIMED_IDD_FLAG_NEW_CGM) {
       req |= PEND_CGM;
+      // No flag marks a reservoir change, and the pushes keep the dead-man poll from firing,
+      // so ride the status pair on each new reading to keep the tank current.
+      req |= (HAVE(MinimedChrIddStatus) ? PEND_STATUS : 0) |
+             (HAVE(MinimedChrIddSrcp) ? PEND_TAS : 0);
+    }
     if (flags & (MINIMED_IDD_FLAG_THERAPY_CONTROL | MINIMED_IDD_FLAG_OPERATIONAL |
                  MINIMED_IDD_FLAG_THERAPY_ALGORITHM | MINIMED_IDD_FLAG_SENSOR_STATUS_MESSAGE |
                  MINIMED_IDD_FLAG_SENSOR_CHANGED)) {
@@ -1268,7 +1469,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     if (len < minimed_transport_max_value_len())
       prv_annunc_record_done();
     // A long catch-up read can outlive the 10 s op timer; each fragment is proof of progress.
-    if (s_op == PEND_ANNUNC) {
+    if (s_op == PEND_ANNUNC || s_op == PEND_EXPORT) {
       minimed_task_timer_start(TimerOpTimeout, OP_TIMEOUT_SECS * 1000);
     }
     return;
@@ -1297,7 +1498,16 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
         prv_backfill_maybe_request();
       }
       prv_op_complete();
+#ifdef CONFIG_MINIMED_EXPORT
+      prv_export_maybe_request(); // the log may have grown, or the baseline just made it known
+#endif
     }
+#ifdef CONFIG_MINIMED_EXPORT
+    if (s_op == PEND_EXPORT) {
+      prv_op_complete();
+      prv_export_read_done(ok);
+    }
+#endif
     return;
   }
   if (chr == MinimedChrIddSrcp) {
@@ -1316,7 +1526,9 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
                plain_len > 0 ? plain[0] : 0, plain_len > 1 ? plain[1] : 0,
                plain_len > 2 ? plain[2] : 0, plain_len > 3 ? plain[3] : 0,
                plain_len > 4 ? plain[4] : 0);
-      minimed_sake_log(line);
+      // Arrives after every status push, and its format is not confirmed on hardware, so there is
+      // nothing to tell a bad one from a good one: debug level only.
+      PBL_LOG_DBG("minimed: %s", line);
       prv_op_complete();
       return;
     }
@@ -1479,10 +1691,30 @@ static void prv_tank_alert_if_due(uint32_t now) {
   minimed_sake_log_evt("tank alert");
 }
 
+// The unit is a setting of the MiniMed app: when it changed, the reading on show is written
+// again in the new one. Checked every minute, so a change shows within that.
+static void prv_unit_refresh(void) {
+  const bool unit_mgdl = minimed_settings_get_unit_mgdl();
+  minimed_sake_sender_send_glucose_unit(unit_mgdl ? GLUCOSE_UNIT_MGDL : GLUCOSE_UNIT_MMOL);
+  if (s_reading_mgdl <= 0 || s_last_bg_str[0] < '0' || s_last_bg_str[0] > '9') {
+    return; // no number on show ("LO", "HI", "---" or nothing yet)
+  }
+  char text[sizeof(s_last_bg_str)];
+  minimed_glucose_format(text, sizeof(text), s_reading_mgdl, unit_mgdl);
+  if (strcmp(text, s_last_bg_str) != 0) {
+    memcpy(s_last_bg_str, text, sizeof(s_last_bg_str));
+    minimed_sake_sender_send_bg(s_last_bg_str, s_reading_ts);
+  }
+}
+
 static void prv_reminder_timer(void) {
   const uint32_t now = (uint32_t)pbl_realtime();
+  prv_unit_refresh();
   prv_sensor_reminder_notify_if_due(now);
   prv_tank_alert_if_due(now);
+#ifdef CONFIG_MINIMED_EXPORT
+  prv_export_tick();
+#endif
   char pump_status[20];
   if (minimed_status_compose(pump_status, sizeof(pump_status))) {
     const MinimedStatusTimers timers = minimed_status_get_timers();
@@ -1577,7 +1809,7 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
       s_stats_reservoir_mu = s_idd_st.reservoir_mu;
       if (!s_stats_reservoir_logged) {
         s_stats_reservoir_logged = true;
-        PBL_LOG_INFO("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
+        PBL_LOG_DBG("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
                      s_idd_st.flags);
       }
     }
@@ -1645,6 +1877,13 @@ static void prv_dispatch_timer(void) {
     s_backfill_clock.have_ref = false;
     s_stats_oldest = 0;
     s_stats_full_read = s_backfill_run && !s_stats_full_done;
+    if (s_stats_full_read && s_annunc_have && s_carb_hwm_seq > s_annunc_seq) {
+      // The pump's history numbers restarted: another pump, so the kept meals are not its own.
+      pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+      minimed_stats_carb_discard(&s_stats);
+      s_carb_hwm_seq = 0;
+      pbl_mutex_unlock(&s_stats_lock);
+    }
     // Backfill reads history the pump already showed: suppress notifications like the baseline.
     s_annunc_baseline = !s_annunc_have || s_backfill_run;
     s_annunc_seen = false;
@@ -1675,6 +1914,47 @@ static void prv_dispatch_timer(void) {
       prv_op_complete();
       return;
     }
+#ifdef CONFIG_MINIMED_EXPORT
+  } else if (s_pending & PEND_EXPORT) {
+    s_pending &= ~PEND_EXPORT;
+    uint32_t lo, hi;
+    s_export_first_read = minimed_export_want_first(&s_export);
+    if (s_export_first_read) {
+      // The last window was empty: where does the pump's log start? Report first record, by
+      // sequence number (33 66 0f).
+      s_op = PEND_EXPORT;
+      s_hist_len = 0;
+      static const uint8_t first_req[3] = {0x33, 0x66, 0x0F};
+      if (!minimed_transport_write(MinimedChrIddRacp, first_req, sizeof(first_req), TagIddRacpWrite,
+                                  &status)) {
+        prv_log_gatt_err("IDD RACP", status, true);
+        prv_op_complete();
+        prv_export_read_done(false);
+      }
+      return;
+    }
+    if (!minimed_export_next_window(&s_export, s_annunc_seq, &lo, &hi)) {
+      if (s_pending != 0) {
+        minimed_task_timer_start(TimerDispatch, DISPATCH_DELAY_MS);
+      }
+      return; // nothing to read after all; the next trigger asks again
+    }
+    s_op = PEND_EXPORT;
+    s_hist_len = 0;
+    s_export_hi = hi;
+    // IDD RACP: report within range (33 5a 0f + min and max sequence number, u32 LE).
+    uint8_t req[11] = {0x33, 0x5A, 0x0F};
+    for (int i = 0; i < 4; i++) {
+      req[3 + i] = (uint8_t)(lo >> (8 * i));
+      req[7 + i] = (uint8_t)(hi >> (8 * i));
+    }
+    if (!minimed_transport_write(MinimedChrIddRacp, req, sizeof(req), TagIddRacpWrite, &status)) {
+      prv_log_gatt_err("IDD RACP", status, true);
+      prv_op_complete();
+      prv_export_read_done(false);
+      return;
+    }
+#endif
   } else if (s_pending & PEND_IOB) {
     s_pending &= ~PEND_IOB;
     s_op = PEND_IOB;
@@ -1739,6 +2019,11 @@ static void prv_op_timeout_timer(void) {
   if (op == PEND_ANNUNC && s_backfill_run) {
     prv_backfill_finish(); // keep what arrived; the samples read so far are still good
   }
+#ifdef CONFIG_MINIMED_EXPORT
+  if (op == PEND_EXPORT) {
+    prv_export_read_done(false);
+  }
+#endif
   if (op == PEND_STATUS || op == PEND_TAS) {
     // The timed-out read stays invalid; publish whatever the pair's other half delivered.
     prv_status_publish_if_done(op);
@@ -1763,6 +2048,12 @@ static void prv_write_done(const MinimedEvent *e) {
     prv_log_gatt_err("IDD RACP wr", e->status, false);
     if (s_op == PEND_ANNUNC)
       prv_op_complete();
+#ifdef CONFIG_MINIMED_EXPORT
+    if (s_op == PEND_EXPORT) {
+      prv_op_complete();
+      prv_export_read_done(false);
+    }
+#endif
   } else if (e->tag == TagSrcpWrite) {
     prv_log_gatt_err("SRCP wr", e->status, false);
     if (s_op == PEND_TAS)
@@ -2004,7 +2295,7 @@ static void prv_sensor_start_read_done(const MinimedEvent *e) {
 static void prv_sensorinfo_read(uint8_t step) {
   if (step >= SI_STEP_COUNT) {
     s_sensorinfo_done = true;
-    minimed_sake_log_evt("sensor probe done");
+    PBL_LOG_DBG("minimed: sensor probe done");
     return;
   }
   s_sensorinfo_step = step;
@@ -2072,7 +2363,7 @@ static void prv_sensorinfo_done(const MinimedEvent *e) {
 static void prv_sensorinfo_timer(void) {
   if (s_sensorinfo_done)
     return;
-  minimed_sake_log_evt("sensor probe start");
+  PBL_LOG_DBG("minimed: sensor probe start");
   prv_sensorinfo_read(SI_STEP_RUN_TIME);
 }
 
@@ -2147,7 +2438,7 @@ static void prv_annunc_probe_finish(void) {
   s_annunc_probe_wait = 0;
   s_annunc_probe_done = true;
   minimed_task_timer_stop(TimerAnnuncProbe);
-  minimed_sake_log("annunc probe done");
+  PBL_LOG_DBG("minimed: annunc probe done");
 }
 
 static void prv_annunc_probe_send(uint16_t op) {
@@ -2160,7 +2451,7 @@ static void prv_annunc_probe_send(uint16_t op) {
   MinimedGattStatus status = {0};
   if (!minimed_sake_encrypt(plain, sizeof(plain), enc, &enc_len) ||
       !minimed_transport_write(MinimedChrIddCommandCp, enc, enc_len, TagProbeWrite, &status)) {
-    PBL_LOG_INFO("minimed: annunc probe %s: not sent (rc=0x%04x)", prv_probe_cmd_name(op),
+    PBL_LOG_DBG("minimed: annunc probe %s: not sent (rc=0x%04x)", prv_probe_cmd_name(op),
                  status.code);
     if (op == IDD_CMD_SNOOZE) {
       prv_annunc_probe_send(IDD_CMD_CONFIRM);
@@ -2188,7 +2479,7 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
   uint8_t plain[24];
   uint16_t n = 0;
   if (!minimed_sake_decrypt(data, len, plain, sizeof(plain), &n)) {
-    PBL_LOG_INFO("minimed: annunc probe: undecryptable command response (%u bytes)", (unsigned)len);
+    PBL_LOG_DBG("minimed: annunc probe: undecryptable command response (%u bytes)", (unsigned)len);
     return;
   }
   size_t off =
@@ -2202,7 +2493,7 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
     const uint16_t req = (uint16_t)(plain[2] | (plain[3] << 8));
     if (req != s_annunc_probe_wait)
       return;
-    PBL_LOG_INFO("minimed: annunc probe %s -> 0x%02x %s", prv_probe_cmd_name(req), plain[4],
+    PBL_LOG_DBG("minimed: annunc probe %s -> 0x%02x %s", prv_probe_cmd_name(req), plain[4],
                  prv_idd_response_name(plain[4]));
     char line[40];
     snprintf(line, sizeof(line), "%s -> 0x%02x", prv_probe_cmd_name(req), plain[4]);
@@ -2212,14 +2503,14 @@ static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
              (op == IDD_CMD_CONFIRM_RESPONSE && s_annunc_probe_wait == IDD_CMD_CONFIRM)) {
     // A success response for an ID that should not exist: note it, and still wait for the
     // Response Code indication that ends the command.
-    PBL_LOG_INFO("minimed: annunc probe %s: success response (opcode implemented)",
+    PBL_LOG_DBG("minimed: annunc probe %s: success response (opcode implemented)",
                  prv_probe_cmd_name(s_annunc_probe_wait));
   }
 }
 
 static void prv_annunc_probe_timer(void) {
   if (s_annunc_probe_wait != 0) {
-    PBL_LOG_INFO("minimed: annunc probe %s: no response in %u s",
+    PBL_LOG_DBG("minimed: annunc probe %s: no response in %u s",
                  prv_probe_cmd_name(s_annunc_probe_wait), ANNUNC_PROBE_TIMEOUT_SECS);
     prv_annunc_probe_next();
     return;
@@ -2227,14 +2518,14 @@ static void prv_annunc_probe_timer(void) {
   if (s_annunc_probe_done)
     return;
   if (!HAVE(MinimedChrIddCommandCp) || !HAVE(MinimedChrIddCommandData)) {
-    PBL_LOG_INFO("minimed: annunc probe: no IDD Command CP/Data characteristic");
+    PBL_LOG_DBG("minimed: annunc probe: no IDD Command CP/Data characteristic");
     s_annunc_probe_done = true;
     return;
   }
-  minimed_sake_log("annunc probe start");
+  PBL_LOG_DBG("minimed: annunc probe start");
   MinimedGattStatus status;
   if (!minimed_transport_subscribe(MinimedChrIddCommandData, false, TagProbeSubData, &status)) {
-    PBL_LOG_INFO("minimed: annunc probe: command data sub rc=0x%04x", status.code);
+    PBL_LOG_DBG("minimed: annunc probe: command data sub rc=0x%04x", status.code);
     s_annunc_probe_done = true;
   }
 }
@@ -2245,13 +2536,13 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
     case TagProbeSubData:
       if (!e->status.ok ||
           !minimed_transport_subscribe(MinimedChrIddCommandCp, true, TagProbeSubCp, &status)) {
-        PBL_LOG_INFO("minimed: annunc probe: subscribe failed err=0x%04x", e->status.code);
+        PBL_LOG_DBG("minimed: annunc probe: subscribe failed err=0x%04x", e->status.code);
         s_annunc_probe_done = true;
       }
       return;
     case TagProbeSubCp:
       if (!e->status.ok) {
-        PBL_LOG_INFO("minimed: annunc probe: command CP sub err=0x%04x", e->status.code);
+        PBL_LOG_DBG("minimed: annunc probe: command CP sub err=0x%04x", e->status.code);
         s_annunc_probe_done = true;
         return;
       }
@@ -2266,7 +2557,7 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
       if (e->status.ok && minimed_sake_decrypt(e->data, e->len, plain, sizeof(plain), &n) &&
           n >= 6) {
         // Flags(1) | instance ID(2) | type(2, low 12 bits) | status(1): IDD Annunciation Status.
-        PBL_LOG_INFO("minimed: annunc status flags=%02x id=%u type=0x%03x status=0x%02x", plain[0],
+        PBL_LOG_DBG("minimed: annunc status flags=%02x id=%u type=0x%03x status=0x%02x", plain[0],
                      (unsigned)(plain[1] | (plain[2] << 8)),
                      (unsigned)((plain[3] | (plain[4] << 8)) & 0x0fff), plain[5]);
       } else {
@@ -2278,7 +2569,7 @@ static void prv_annunc_probe_done(const MinimedEvent *e) {
     }
     case TagProbeWrite:
       if (!e->status.ok && s_annunc_probe_wait != 0) {
-        PBL_LOG_INFO("minimed: annunc probe %s: write err=0x%04x",
+        PBL_LOG_DBG("minimed: annunc probe %s: write err=0x%04x",
                      prv_probe_cmd_name(s_annunc_probe_wait), e->status.code);
         prv_annunc_probe_next();
       }
@@ -2309,10 +2600,12 @@ static void prv_start_polling(void) {
   if (HAVE(MinimedChrIddStatusChanged)) {
     MinimedGattStatus status;
     minimed_transport_subscribe(MinimedChrIddStatusChanged, true, TagNone, &status);
-    char line[32];
-    snprintf(line, sizeof(line), "0x101 sub rc=%d", (int)status.code);
-    minimed_sake_log(line);
-    PBL_LOG_INFO("minimed: subscribed IDD Status Changed (0x101): rc=%d", (int)status.code);
+    if (status.code != 0) {
+      char line[32];
+      snprintf(line, sizeof(line), "0x101 sub rc=%d", (int)status.code);
+      minimed_sake_log(line);
+    }
+    PBL_LOG_DBG("minimed: subscribed IDD Status Changed (0x101): rc=%d", (int)status.code);
   } else {
     PBL_LOG_INFO("minimed: no IDD Status Changed (0x101) characteristic found");
   }
@@ -2374,7 +2667,7 @@ static void prv_setup_done(const MinimedEvent *e) {
       }
       snprintf(line, sizeof(line), "CGM feat %u:%02x %02x", e->len, e->len > 0 ? e->data[0] : 0,
                e->len > 1 ? e->data[1] : 0);
-      minimed_sake_log(line);
+      PBL_LOG_DBG("minimed: %s", line);
       if (!HAVE(MinimedChrCgmMeasurement) || !HAVE(MinimedChrCgmRacp)) {
         minimed_sake_log("missing meas/RACP chr");
         return;
@@ -2444,7 +2737,7 @@ static void prv_discovered(void) {
   snprintf(line, sizeof(line), "chrs: m=%d f=%d r=%d ss=%d i=%d", HAVE(MinimedChrCgmMeasurement),
            HAVE(MinimedChrCgmFeature), HAVE(MinimedChrCgmRacp), HAVE(MinimedChrCgmSessionStart),
            HAVE(MinimedChrIddSrcp));
-  minimed_sake_log(line);
+  PBL_LOG_DBG("minimed: %s", line);
   if (!HAVE(MinimedChrCgmFeature)) {
     minimed_sake_log("no CGM feature chr!");
     return;
@@ -2497,6 +2790,10 @@ static void prv_link_up(void) {
   s_hist_edge = 0;
   s_pending = 0;
   s_op = 0;
+#ifdef CONFIG_MINIMED_EXPORT
+  s_export_stale = false;
+  prv_export_state_publish(); // the pump's head is unknown again
+#endif
   s_reset_flags = 0;
   s_push_mode = false; // a reconnect re-subscribes and must re-prove push
   s_idd_st.valid = false;
@@ -2611,6 +2908,13 @@ static void prv_gatt_done(const MinimedEvent *e) {
 
 void minimed_session_init(void) {
   minimed_settings_init();
+  minimed_forecast_init();
+  MinimedStatsCarbSnap carb_snap;
+  uint32_t carb_hwm;
+  if (minimed_carb_store_load(&carb_snap, &carb_hwm) &&
+      minimed_stats_carb_import(&s_stats, (uint32_t)pbl_realtime(), &carb_snap)) {
+    s_carb_hwm_seq = carb_hwm;
+  }
   uint32_t set_started_at, last_notification_day;
   minimed_settings_get_set_reminder(&set_started_at, &last_notification_day);
   minimed_set_reminder_init(&s_set_reminder, set_started_at, last_notification_day);
@@ -2637,6 +2941,14 @@ void minimed_session_handle_event(const MinimedEvent *e) {
     case MinimedEventTimer:
       prv_timer(e->tag);
       return;
+#ifdef CONFIG_MINIMED_EXPORT
+    case MinimedEventExportCursor:
+      if (e->len == 4) {
+        prv_export_cursor((uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8) |
+                          ((uint32_t)e->data[2] << 16) | ((uint32_t)e->data[3] << 24));
+      }
+      return;
+#endif
     default:
       break;
   }
@@ -2657,6 +2969,18 @@ void minimed_session_handle_event(const MinimedEvent *e) {
   }
 }
 
+void minimed_session_export_cursor(uint32_t server_last_seq) {
+#ifdef CONFIG_MINIMED_EXPORT
+  MinimedEvent e = {.type = MinimedEventExportCursor, .len = 4};
+  for (int i = 0; i < 4; i++) {
+    e.data[i] = (uint8_t)(server_last_seq >> (8 * i));
+  }
+  minimed_task_post(&e);
+#else
+  (void)server_last_seq;
+#endif
+}
+
 void minimed_session_get_stats(MinimedStatsView *out) {
   const uint32_t now = (uint32_t)pbl_realtime();
   memset(out, 0, sizeof(*out));
@@ -2669,6 +2993,15 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   out->set_age_min = MINIMED_STATS_UNKNOWN_MIN;
   out->reservoir_mu = MINIMED_STATS_UNKNOWN_MIN;
   out->tank_min = MINIMED_STATS_UNKNOWN_MIN;
+  out->server_sync_age_s = MINIMED_STATS_UNKNOWN_AGE;
+  const uint32_t first_due = minimed_sake_get_pred_first_due();
+  out->pred_first_min = first_due > now ? (int32_t)((first_due - now + 59) / 60) : 0;
+#ifdef CONFIG_MINIMED_EXPORT
+  const uint32_t answered = s_export_answer_utc;
+  if (answered != 0) {
+    out->server_sync_age_s = now > answered ? now - answered : 0;
+  }
+#endif
 
   const uint32_t expiry = minimed_sensor_reminder_expiration(&s_sensor_reminder);
   if (expiry != 0) {
