@@ -97,6 +97,13 @@ static atomic_bool s_lcpu_up;
 static PBL_MUTEX_DEFINE(s_tx_lock);
 static struct hci_h4_sm s_hci_h4sm;
 
+// Take the TX lock. A busy lock is a write that would have interleaved: log it, then wait.
+static void prv_tx_lock(const char *what) {
+  if (pbl_mutex_lock(&s_tx_lock, PBL_NO_WAIT) != 0) {
+    PBL_LOG_WRN("hci: TX lock busy (%s)", what);
+    pbl_mutex_lock(&s_tx_lock, PBL_FOREVER);
+  }
+}
 // Written data the LCPU has yet to take; sleep is blocked meanwhile
 static bool s_busy;
 // Data from the LCPU yet to read; it may sleep once there is none, so its RAM stays untouched
@@ -274,7 +281,7 @@ void pbl_hci_sf32lb_dump_state(void) {
 
 // Nothing of a packet is written until all of it fits: one that times out half written would
 // leave the controller out of frame for good.
-static int prv_tx_begin(size_t len) {
+static int prv_tx_begin(size_t len, const char *what) {
   volatile struct ring *tx = prv_tx();
   uint32_t size = (uint32_t)tx->size;
   uint64_t start = pbl_uptime_ms();
@@ -288,7 +295,7 @@ static int prv_tx_begin(size_t len) {
     pbl_sem_give(&s_lcpu_ready);
   }
 
-  pbl_mutex_lock(&s_tx_lock, PBL_FOREVER);
+  prv_tx_lock(what);
 
   while (size - prv_ring_used(tx->rd_idx, tx->wr_idx, size) < len) {
     if (pbl_uptime_ms() - start >= HCI_WRITE_TIMEOUT_MS) {
@@ -463,7 +470,7 @@ void ble_transport_ll_init(void) {
 static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
   int ret;
 
-  ret = prv_tx_begin(1U + OS_MBUF_PKTLEN(om));
+  ret = prv_tx_begin(1U + OS_MBUF_PKTLEN(om), h4_type == HCI_H4_ACL ? "ACL" : "ISO");
   if (ret == 0) {
     prv_tx_put(&h4_type, 1U);
     for (struct os_mbuf *x = om; x != NULL; x = SLIST_NEXT(x, om_next)) {
@@ -483,7 +490,7 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
   uint8_t h4_cmd = HCI_H4_CMD;
   int ret;
 
-  ret = prv_tx_begin(1U + sizeof(*cmd) + cmd->length);
+  ret = prv_tx_begin(1U + sizeof(*cmd) + cmd->length, "CMD");
   if (ret == 0) {
     prv_tx_put(&h4_cmd, 1U);
     prv_tx_put(cmd, sizeof(*cmd) + cmd->length);
