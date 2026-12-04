@@ -96,6 +96,14 @@ static struct hci_h4_sm s_hci_h4sm;
 // Keeps the pieces of one H4 packet together: commands and ACL data are sent from different threads
 static PBL_MUTEX_DEFINE(s_tx_mutex);
 
+// Take the TX lock. A busy lock is a write that would have interleaved: count and log it.
+static void prv_tx_lock(const char *what) {
+  if (pbl_mutex_lock(&s_tx_mutex, PBL_NO_WAIT) != 0) {
+    PBL_LOG_WRN("hci: TX lock busy (%s)", what);
+    pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  }
+}
+
 static bool s_open;
 // Written data the LCPU has yet to take; sleep is blocked meanwhile
 static bool s_busy;
@@ -541,7 +549,7 @@ void ble_transport_ll_deinit(void) {
 static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
   int ret;
 
-  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  prv_tx_lock("ACL");
 
   ret = prv_write(&h4_type, 1U);
   for (struct os_mbuf *x = om; ret == 0 && x != NULL; x = SLIST_NEXT(x, om_next)) {
@@ -561,7 +569,7 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
 
   prv_hci_trace(HCI_H4_CMD, (uint8_t *)cmd, sizeof(*cmd) + cmd->length, H4TL_PACKET_HOST);
 
-  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  prv_tx_lock("CMD");
 
   ret = prv_write(&h4_cmd, 1U);
   if (ret == 0) {
