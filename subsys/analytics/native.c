@@ -287,6 +287,8 @@ static void prv_record_metrics(struct native_heartbeat_record *record, bool rese
 }
 
 #ifdef CONFIG_MINIMED_SAKE
+#include "minimed_hci_diag.h"
+
 /* Log the drain-relevant subset of the heartbeat, so a battery test can be read off the flash
  * log alone — the DLS record needs a phone session, which is exactly what is missing overnight
  * and in pump mode. Hourly, so INFO is affordable.
@@ -330,6 +332,10 @@ static void prv_log_heartbeat(const struct native_heartbeat_record *record) {
                record->metric_ble_disconnect_conn_spvn_tmo_count,
                record->metric_ble_disconnect_rem_user_term_count,
                record->metric_ble_disconnect_other_count);
+
+  uint32_t cmd, acl, last;
+  minimed_hci_diag_get(&cmd, &acl, &last);
+  PBL_LOG_INFO("hb hci tx busy cmd %" PRIu32 " acl %" PRIu32 " last %" PRIu32, cmd, acl, last);
 }
 #endif
 

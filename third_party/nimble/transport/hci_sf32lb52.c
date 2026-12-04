@@ -22,6 +22,9 @@
 #include <pbl/util/math.h>
 
 #include <kernel/pebble_tasks.h>
+#ifdef CONFIG_MINIMED_SAKE
+#include "minimed_hci_diag.h"
+#endif
 
 // NOTE: transport.h needs os_mbuf.h to be included first
 // clang-format off
@@ -100,6 +103,9 @@ static PBL_MUTEX_DEFINE(s_tx_mutex);
 static void prv_tx_lock(const char *what) {
   if (pbl_mutex_lock(&s_tx_mutex, PBL_NO_WAIT) != 0) {
     PBL_LOG_WRN("hci: TX lock busy (%s)", what);
+#ifdef CONFIG_MINIMED_SAKE
+    minimed_hci_tx_busy(what[0] == 'A');
+#endif
     pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
   }
 }

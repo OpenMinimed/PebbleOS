@@ -18,6 +18,7 @@
 #include "minimed_carb_store.h"
 #include "minimed_basal_iob.h"
 #include "minimed_forecast.h"
+#include "minimed_hci_diag.h"
 #include "minimed_history.h"
 #include "minimed_export.h"
 #include "minimed_idd_flags.h"
@@ -2908,6 +2909,7 @@ static void prv_gatt_done(const MinimedEvent *e) {
 
 void minimed_session_init(void) {
   minimed_settings_init();
+  minimed_hci_diag_init();
   minimed_forecast_init();
   MinimedStatsCarbSnap carb_snap;
   uint32_t carb_hwm;
