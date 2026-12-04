@@ -40,19 +40,24 @@ static void prv_delta_str(char *out, size_t n, float mgdl) {
 }
 
 void minimed_meal_check(const MinimedPredictWindow *win, uint8_t bg_cells, const char *bg_str) {
-  if (!win || bg_cells < MEAL_MIN_CELLS ||
-      !minimed_settings_feature_enabled(MINIMED_FEATURE_MEAL)) {
+  if (!win || !minimed_settings_feature_enabled(MINIMED_FEATURE_MEAL)) {
+    return;
+  }
+  if (bg_cells < MEAL_MIN_CELLS) {
+    PBL_LOG_INFO("minimed: meal skipped, %u/%d cells", (unsigned)bg_cells, MEAL_MIN_CELLS);
     return;
   }
   const float score = minimed_meal_score(win);
   const int32_t pct = (int32_t)(minimed_meal_percent(score) + 0.5f);
-  const bool above = minimed_meal_above_threshold(score, minimed_settings_get_meal_alert_pct());
-  PBL_LOG_DBG("minimed: meal score %ld pct%s", (long)pct, above ? " (above)" : "");
-  if (!above || !minimed_meal_gate_open(win) || !minimed_settings_meal_alert_enabled()) {
-    return;
-  }
+  const uint8_t level = minimed_settings_get_meal_alert_pct();
+  const bool above = minimed_meal_above_threshold(score, level);
+  const bool gate = minimed_meal_gate_open(win);
+  const bool alert_on = minimed_settings_meal_alert_enabled();
   const uint32_t now = (uint32_t)pbl_realtime();
-  if (s_meal_alert_last != 0 && now - s_meal_alert_last < MEAL_COOLDOWN_SECS) {
+  const bool cooling = s_meal_alert_last != 0 && now - s_meal_alert_last < MEAL_COOLDOWN_SECS;
+  PBL_LOG_INFO("minimed: meal score %ld pct, level %u, above %d, gate %d, alert %d, cooldown %d",
+               (long)pct, (unsigned)level, above, gate, alert_on, cooling);
+  if (!above || !gate || !alert_on || cooling) {
     return;
   }
   s_meal_alert_last = now;
