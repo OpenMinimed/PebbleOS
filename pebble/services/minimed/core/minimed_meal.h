@@ -26,5 +26,6 @@ float minimed_meal_percent(float score);
 bool minimed_meal_above_threshold(float score, uint8_t pct);
 
 //! True when an alert makes sense at all: no bolus of 0.5 U or more in the last 45 minutes (the
-//! meal is covered) and no reading under 70 mg/dL in the last hour (a rebound from a low).
+//! meal is covered) and no reading under 90 mg/dL (5 mmol/L) in the last 30 minutes (a rebound
+//! from a low, or the snack that treats one).
 bool minimed_meal_gate_open(const MinimedPredictWindow *in);
