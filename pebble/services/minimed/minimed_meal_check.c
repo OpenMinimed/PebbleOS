@@ -4,6 +4,7 @@
 #include "minimed_meal_check.h"
 
 #include <pbl/kernel/time.h>
+#include "minimed_hypo_check.h"
 #include "minimed_meal.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -18,11 +19,13 @@
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 // A meal nobody has bolused for yet: the model scores every live reading, the gate drops the cases
-// a bolus or a recent low explain, and one alert per cooldown at most. The model was fitted on a
+// a bolus, a recent low or a hypo model alert explain (the snack that treats a low looks like a
+// meal), and one alert per cooldown at most. The model was fitted on a
 // window with at most two missing readings in the last hour; fewer real readings than MIN_CELLS in
 // the 4-hour window means the detector has not seen enough of the trace to be trusted.
 #define MEAL_COOLDOWN_SECS (2 * 60 * 60)
 #define MEAL_MIN_CELLS     40
+#define MEAL_HYPO_SECS     (30 * 60) // a treat-level hypo score this recently closes the gate
 static uint32_t s_meal_alert_last;
 
 // A glucose change in mg/dL as signed text in the unit of the setting.
@@ -51,12 +54,14 @@ void minimed_meal_check(const MinimedPredictWindow *win, uint8_t bg_cells, const
   const int32_t pct = (int32_t)(minimed_meal_percent(score) + 0.5f);
   const uint8_t level = minimed_settings_get_meal_alert_pct();
   const bool above = minimed_meal_above_threshold(score, level);
-  const bool gate = minimed_meal_gate_open(win);
+  const bool hypo = minimed_hypo_check_recent(MEAL_HYPO_SECS);
+  const bool gate = minimed_meal_gate_open(win) && !hypo;
   const bool alert_on = minimed_settings_meal_alert_enabled();
   const uint32_t now = (uint32_t)pbl_realtime();
   const bool cooling = s_meal_alert_last != 0 && now - s_meal_alert_last < MEAL_COOLDOWN_SECS;
-  PBL_LOG_INFO("minimed: meal score %ld pct, level %u, above %d, gate %d, alert %d, cooldown %d",
-               (long)pct, (unsigned)level, above, gate, alert_on, cooling);
+  PBL_LOG_INFO(
+      "minimed: meal score %ld pct, level %u, above %d, gate %d, hypo %d, alert %d, cooldown %d",
+      (long)pct, (unsigned)level, above, gate, hypo, alert_on, cooling);
   if (!above || !gate || !alert_on || cooling) {
     return;
   }
