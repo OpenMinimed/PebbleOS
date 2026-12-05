@@ -34,6 +34,7 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 #define HYPO_ALERT_COOLDOWN_SECS (30 * 60)
 static bool s_hypo_alert_armed = true;
 static uint32_t s_hypo_alert_last;
+static uint32_t s_hypo_treat_last; // last time the score was at the threshold, popup on or not
 
 // mg/dL as text in the unit of the setting, rounded the way the pump displays it.
 static void prv_glucose_str(char *out, size_t n, float mgdl) {
@@ -73,6 +74,11 @@ static void prv_hypo_alert(const MinimedHypoPrediction *h, int32_t treat_pct, bo
                            minimed_settings_hypo_dnd_bypass_enabled());
 }
 
+bool minimed_hypo_check_recent(uint32_t secs) {
+  return minimed_settings_feature_enabled(MINIMED_FEATURE_HYPO) && s_hypo_treat_last != 0 &&
+         (uint32_t)pbl_realtime() - s_hypo_treat_last < secs;
+}
+
 void minimed_hypo_check(const MinimedPredictWindow *win, const char *bg_str) {
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_HYPO)) {
     return; // switched off: skip the computation entirely, not just the send/display
@@ -105,6 +111,9 @@ void minimed_hypo_check(const MinimedPredictWindow *win, const char *bg_str) {
   minimed_sake_log(line);
   const int32_t pct = (int32_t)(h.treat_pct + 0.5f);
   const int32_t p_low_pct = (int32_t)(h.p_low * 100.0f + 0.5f);
+  if (pct >= HYPO_ALERT_TREAT_PCT) {
+    s_hypo_treat_last = (uint32_t)pbl_realtime();
+  }
   prv_hypo_alert(&h, pct, early, bg_str);
   if (pct < HYPO_ALERT_TREAT_PCT) {
     minimed_sake_sender_send_hypo(false, 0, 0); // below the threshold the watchface shows nothing
