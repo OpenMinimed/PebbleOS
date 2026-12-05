@@ -71,7 +71,7 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 15
+#define STATS_ROWS 14
 
 typedef struct {
   Window window;
@@ -296,17 +296,10 @@ static void prv_stats_refresh(StatsWindow *w) {
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
   prv_stats_predictor(w, 11, v.pred_first_min);
-  if (d->ins_cov < 25) {
-    prv_stats_row(w, 12, "Carbs last 24h", "no data");
-  } else {
-    // Scaled up while less than a day of history is loaded.
-    prv_stats_row(w, 12, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
-                  (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
-  }
   if (d->carbs_days == 0) {
-    prv_stats_row(w, 13, "Carbs average per day", "no data");
+    prv_stats_row(w, 12, "Carbs average per day", "no data");
   } else {
-    prv_stats_row(w, 13, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+    prv_stats_row(w, 12, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
                   (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
@@ -321,7 +314,7 @@ static void prv_stats_refresh(StatsWindow *w) {
   }
   // The build that runs, so a flashed image can be identified on the watch itself.
   const char *ver = TINTIN_METADATA.version_short;
-  prv_stats_row(w, 14, "Commit", "%s", ver[0] ? ver : "-");
+  prv_stats_row(w, 13, "Commit", "%s", ver[0] ? ver : "-");
   menu_layer_reload_data(&w->menu);
 }
 
