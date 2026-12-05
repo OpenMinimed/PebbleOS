@@ -14,7 +14,8 @@
 #define N_INS 39                          // insulin cells t-9 back to t-47
 #define LAG_INS 9                         // cells of insulin the model does not read
 #define BOLUS_U 0.5f
-#define LOW_MGDL 70.0f
+#define LOW_MGDL 90.0f // 5 mmol/L: below it a snack to treat a low is likely, not a meal
+#define LOW_CELLS 6    // how far back a low counts: 30 minutes
 
 _Static_assert(MEAL_N_IN == 25, "meal model input size");
 _Static_assert(MINIMED_PREDICT_WINDOW == 48, "meal model window size");
@@ -135,7 +136,7 @@ bool minimed_meal_gate_open(const MinimedPredictWindow *in) {
       return false;
     }
   }
-  for (int k = NEW - 12; k <= NEW; k++) {
+  for (int k = NEW - LOW_CELLS; k <= NEW; k++) {
     if (in->bg[k] < LOW_MGDL) {
       return false;
     }

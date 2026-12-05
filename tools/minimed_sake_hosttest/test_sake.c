@@ -2161,11 +2161,21 @@ static void section_meal(void) {
   w.ins[46] = 0.0f;
   w.ins[38] = 3.0f; // 50 minutes ago
   check("a bolus 50 minutes ago does not", minimed_meal_gate_open(&w));
-  w.bg[40] = 65.0f;
-  check("a reading under 70 in the last hour closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 65.0f;
+  check("a reading under 90 in the last 30 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 89.0f;
+  check("89 mg/dL (4.9 mmol/L) closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 90.0f;
+  check("90 mg/dL (5.0 mmol/L) does not", minimed_meal_gate_open(&w));
+  w.bg[43] = 120.0f;
+  w.bg[41] = 80.0f; // 30 minutes ago
+  check("a low 30 minutes ago closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[41] = 120.0f;
+  w.bg[40] = 80.0f; // 35 minutes ago
+  check("a low 35 minutes ago does not", minimed_meal_gate_open(&w));
   w.bg[40] = 120.0f;
   w.bg[30] = 65.0f;
-  check("a low older than an hour does not", minimed_meal_gate_open(&w));
+  check("a low older than that does not", minimed_meal_gate_open(&w));
 
   // A steep rise scores above a flat trace.
   MinimedPredictWindow flat = w, rise = w;
