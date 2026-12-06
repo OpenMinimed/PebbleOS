@@ -33,7 +33,7 @@
 #include <nimble/transport_impl.h>
 #include <os/os_mempool.h>
 
-PBL_LOG_MODULE_DECLARE(nimble, CONFIG_NIMBLE_LOG_LEVEL);
+PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define HCI_WRITE_TIMEOUT_MS 10U
 
