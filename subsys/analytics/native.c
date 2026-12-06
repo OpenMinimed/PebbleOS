@@ -287,6 +287,10 @@ static void prv_record_metrics(struct native_heartbeat_record *record, bool rese
 }
 
 #ifdef CONFIG_MINIMED_SAKE
+#ifdef CONFIG_BT_HCI_SF32LB52
+void pbl_hci_sf32lb52_get_diag(uint32_t out[5]);
+#endif
+
 /* Log the drain-relevant subset of the heartbeat, so a battery test can be read off the flash
  * log alone — the DLS record needs a phone session, which is exactly what is missing overnight
  * and in pump mode. Hourly, so INFO is affordable.
@@ -330,6 +334,14 @@ static void prv_log_heartbeat(const struct native_heartbeat_record *record) {
                record->metric_ble_disconnect_conn_spvn_tmo_count,
                record->metric_ble_disconnect_rem_user_term_count,
                record->metric_ble_disconnect_other_count);
+
+#ifdef CONFIG_BT_HCI_SF32LB52
+  uint32_t faults[5];
+  pbl_hci_sf32lb52_get_diag(faults);
+  PBL_LOG_INFO("hb hci faults lock cmd %" PRIu32 " acl %" PRIu32 " doorbell stuck %" PRIu32
+               " recovered %" PRIu32 " last %" PRIu32,
+               faults[0], faults[1], faults[2], faults[3], faults[4]);
+#endif
 }
 #endif
 
