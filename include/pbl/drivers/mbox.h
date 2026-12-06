@@ -122,6 +122,8 @@ struct pbl_mbox_controller_ops {
   int (*send_data)(const struct pbl_mbox_controller *ctrl, uint8_t idx, const void *msg);
   /** Whether the remote took the last message on a channel, for polled completion. */
   bool (*last_tx_done)(const struct pbl_mbox_controller *ctrl, uint8_t idx);
+  /** Withdraw a message the remote has not taken, so that sending it again rings anew. Optional. */
+  void (*clear_tx)(const struct pbl_mbox_controller *ctrl, uint8_t idx);
 };
 
 /** @brief Mailbox controller. */
@@ -199,6 +201,19 @@ void pbl_mbox_free(const struct pbl_mbox_chan *chan);
  *         provider.
  */
 int pbl_mbox_send(const struct pbl_mbox_chan *chan, const void *msg);
+
+/**
+ * @brief Ring again a doorbell the remote has not taken.
+ *
+ * For a remote that can miss a doorbell, e.g. one asleep: the message in flight is withdrawn and
+ * sent anew. Does nothing to the queued message.
+ *
+ * @param chan Channel, requested.
+ * @return 0 on success, -EINVAL if the channel is not requested or has no message in flight,
+ *         -EOPNOTSUPP if the provider cannot withdraw a message, or a negative errno from the
+ *         provider.
+ */
+int pbl_mbox_retry(const struct pbl_mbox_chan *chan);
 
 /**
  * @brief Report a message from the remote, for providers.
