@@ -17,10 +17,12 @@
 #include <pbl/kernel/thread.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
+#include <pbl/settings/settings.h>
 #include <pbl/soc/sf32lb/sleep.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/math.h>
 
+#include <kernel/event_loop.h>
 #include <kernel/pebble_tasks.h>
 
 // NOTE: transport.h needs os_mbuf.h to be included first
@@ -95,6 +97,77 @@ static struct hci_h4_sm s_hci_h4sm;
 
 // Keeps the pieces of one H4 packet together: commands and ACL data are sent from different threads
 static PBL_MUTEX_DEFINE(s_tx_mutex);
+
+// Faults of the transport, counted for the life of the watch: the flash log keeps a few hours, and
+// a fault that comes once a week needs weeks to judge a fix. Stored when it happens, from the
+// kernel task, so the count is in flash before anything that follows can take the watch down.
+#define DIAG_FILE      "/hcidiag"
+#define DIAG_FILE_SIZE 128 // twice the record: an overwrite holds the old and the new one
+
+struct hci_diag {
+  uint32_t lock_cmd;     // a command found the TX lock busy
+  uint32_t lock_acl;     // ACL data found the TX lock busy
+  uint32_t db_stuck;     // the LCPU did not take a doorbell
+  uint32_t db_recovered; // the LCPU took the data again after that
+  uint32_t last;         // time of the last, UTC seconds
+};
+
+static const char s_diag_key[] = "hciDiag";
+static struct hci_diag s_diag;
+
+static void prv_diag_store_cb(void *data) {
+  const struct hci_diag d = s_diag;
+  struct pbl_settings_file fd;
+
+  if (pbl_settings_open(&fd, DIAG_FILE, DIAG_FILE_SIZE) != 0) {
+    PBL_LOG_WRN("hci: diag open failed");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_diag_key, sizeof(s_diag_key), &d, sizeof(d)) != 0) {
+    PBL_LOG_WRN("hci: diag store failed");
+  }
+  pbl_settings_close(&fd);
+}
+
+// Not from an interrupt
+static void prv_diag_note(uint32_t *counter) {
+  (*counter)++;
+  s_diag.last = (uint32_t)pbl_realtime();
+  launcher_task_add_callback(prv_diag_store_cb, NULL);
+}
+
+static void prv_diag_load(void) {
+  struct pbl_settings_file fd;
+
+  if (pbl_settings_open(&fd, DIAG_FILE, DIAG_FILE_SIZE) != 0) {
+    return;
+  }
+  (void)pbl_settings_get(&fd, s_diag_key, sizeof(s_diag_key), &s_diag, sizeof(s_diag));
+  pbl_settings_close(&fd);
+
+  PBL_LOG_INFO("hci: faults so far: lock busy cmd %lu acl %lu, doorbell stuck %lu recovered %lu",
+               (unsigned long)s_diag.lock_cmd, (unsigned long)s_diag.lock_acl,
+               (unsigned long)s_diag.db_stuck, (unsigned long)s_diag.db_recovered);
+}
+
+//! Lifetime fault counts: lock busy cmd, lock busy acl, doorbell stuck, doorbell recovered, and
+//! the time of the last.
+void pbl_hci_sf32lb52_get_diag(uint32_t out[5]) {
+  out[0] = s_diag.lock_cmd;
+  out[1] = s_diag.lock_acl;
+  out[2] = s_diag.db_stuck;
+  out[3] = s_diag.db_recovered;
+  out[4] = s_diag.last;
+}
+
+// Take the TX lock. A busy lock is a write that would have interleaved: count and log it.
+static void prv_tx_lock(const char *what) {
+  if (pbl_mutex_lock(&s_tx_mutex, PBL_NO_WAIT) != 0) {
+    PBL_LOG_WRN("hci: TX lock busy (%s)", what);
+    prv_diag_note(what[0] == 'A' ? &s_diag.lock_acl : &s_diag.lock_cmd);
+    pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  }
+}
 
 static bool s_open;
 // Written data the LCPU has yet to take; sleep is blocked meanwhile
@@ -509,6 +582,7 @@ void ble_transport_ll_reinit(void) {
 }
 
 void ble_transport_ll_init(void) {
+  prv_diag_load();
   ble_transport_ll_reinit();
 
   ble_transport_register_put_acl_from_ll_cb(prv_acl_put_signal);
@@ -541,7 +615,7 @@ void ble_transport_ll_deinit(void) {
 static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
   int ret;
 
-  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  prv_tx_lock("ACL");
 
   ret = prv_write(&h4_type, 1U);
   for (struct os_mbuf *x = om; ret == 0 && x != NULL; x = SLIST_NEXT(x, om_next)) {
@@ -561,7 +635,7 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
 
   prv_hci_trace(HCI_H4_CMD, (uint8_t *)cmd, sizeof(*cmd) + cmd->length, H4TL_PACKET_HOST);
 
-  pbl_mutex_lock(&s_tx_mutex, PBL_FOREVER);
+  prv_tx_lock("CMD");
 
   ret = prv_write(&h4_cmd, 1U);
   if (ret == 0) {
