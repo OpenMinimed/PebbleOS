@@ -16,6 +16,7 @@
 #include <pbl/kernel/sem.h>
 #include <pbl/kernel/thread.h>
 #include <pbl/kernel/time.h>
+#include <pbl/kernel/timer.h>
 #include <pbl/logging/logging.h>
 #include <pbl/settings/settings.h>
 #include <pbl/soc/sf32lb/sleep.h>
@@ -34,6 +35,8 @@
 #include <nimble/transport/hci_h4.h>
 #include <nimble/transport_impl.h>
 #include <os/os_mempool.h>
+
+#include <lpsys.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -389,6 +392,98 @@ static void prv_set_busy(bool busy) {
   }
 }
 
+/* A doorbell can be lost: the LCPU may sleep, or be waking, as it rings, and then never takes it.
+ * The doorbell stays in flight, the ones behind it wait, and the data sits in the ring until the
+ * host times out a command and resets. So watch the ring after each write: with the LCPU not
+ * reading it for DB_STUCK_MS, wake LPSYS and ring again, every DB_STUCK_MS until it reads.
+ *
+ * The timer runs in the tick interrupt, so it only counts. The HCI task does the rest.
+ */
+#define DB_WD_PERIOD_MS 25U
+#define DB_STUCK_TICKS  2U
+
+static void prv_db_wd_expired(struct pbl_timer *timer);
+static struct pbl_timer s_db_wd = PBL_TIMER_INITIALIZER(prv_db_wd_expired);
+static volatile uint32_t s_db_wd_rd;
+static volatile uint32_t s_db_wd_ticks;
+static volatile bool s_db_stuck;          // the LCPU is not reading, since a retry or more
+static volatile uint32_t s_db_retry_req;  // retries the timer asks the HCI task for
+static volatile uint32_t s_db_ev_stuck;   // stuck episodes started, and the ones reported
+static volatile uint32_t s_db_ev_recover; // episodes ended, and the ones reported
+static uint32_t s_db_rep_stuck, s_db_rep_recover;
+
+static void prv_db_wd_expired(struct pbl_timer *timer) {
+  volatile struct ring *tx = prv_tx();
+
+  if (!s_open) {
+    return;
+  }
+
+  if (prv_ring_empty(tx) || tx->rd_idx != s_db_wd_rd) {
+    s_db_wd_rd = tx->rd_idx;
+    s_db_wd_ticks = 0;
+    if (s_db_stuck) {
+      s_db_stuck = false;
+      s_db_ev_recover++;
+      pbl_sem_give(&s_hci_data_ready);
+    }
+    if (prv_ring_empty(tx)) {
+      return; // idle: the next write starts the watch again
+    }
+  } else if (++s_db_wd_ticks >= DB_STUCK_TICKS) {
+    s_db_wd_ticks = 0;
+    if (!s_db_stuck) {
+      s_db_stuck = true;
+      s_db_ev_stuck++;
+    }
+    s_db_retry_req++;
+    pbl_sem_give(&s_hci_data_ready);
+  }
+
+  pbl_timer_start(timer, PBL_MSEC(DB_WD_PERIOD_MS));
+}
+
+static void prv_db_wd_start(void) {
+  if (pbl_timer_is_active(&s_db_wd)) {
+    return;
+  }
+  s_db_wd_rd = prv_tx()->rd_idx;
+  s_db_wd_ticks = 0;
+  pbl_timer_start(&s_db_wd, PBL_MSEC(DB_WD_PERIOD_MS));
+}
+
+// In the HCI task: ring again what the timer found stuck, and note it
+static void prv_db_wd_service(void) {
+  uint32_t retries;
+
+  pbl_irq_lock();
+  retries = s_db_retry_req;
+  s_db_retry_req = 0U;
+  pbl_irq_unlock();
+
+  if (retries > 0U && s_open) {
+    int ret;
+
+    soc_sf32lb52_lpsys_wake();
+    ret = pbl_mbox_retry(&LCPU->tx_chan);
+    if (ret == -EINVAL) { // the LCPU took the doorbell but not the data
+      ret = pbl_mbox_send(&LCPU->tx_chan, nullptr);
+    }
+    soc_sf32lb52_lpsys_release();
+    PBL_LOG_WRN("hci: LCPU is not reading the TX ring, rang again (%d)", ret);
+  }
+
+  while (s_db_rep_stuck != s_db_ev_stuck) {
+    s_db_rep_stuck++;
+    prv_diag_note(&s_diag.db_stuck);
+  }
+  while (s_db_rep_recover != s_db_ev_recover) {
+    s_db_rep_recover++;
+    prv_diag_note(&s_diag.db_recovered);
+    PBL_LOG_WRN("hci: LCPU is reading the TX ring again");
+  }
+}
+
 static void prv_mbox_rx(const struct pbl_mbox_client *cl, const void *msg) {
   volatile struct ring *rx = prv_rx();
 
@@ -452,6 +547,7 @@ static int prv_write(const void *data, size_t len) {
       s_tx_kicks++;
       s_last_tx_ms = (uint32_t)pbl_uptime_ms();
       (void)pbl_mbox_send(&LCPU->tx_chan, nullptr);
+      prv_db_wd_start();
       continue;
     }
 
@@ -502,6 +598,8 @@ static void prv_hci_task_main(void *unused) {
     size_t len;
 
     pbl_sem_take(&s_hci_data_ready, PBL_FOREVER);
+
+    prv_db_wd_service();
 
     while ((len = prv_ring_peek(&data)) > 0U) {
       int consumed;
@@ -601,6 +699,7 @@ void ble_transport_ll_init(void) {
 }
 
 void ble_transport_ll_deinit(void) {
+  pbl_timer_stop(&s_db_wd);
   pbl_mbox_free(&LCPU->tx_chan);
   pbl_mbox_free(&LCPU->rx_chan);
 
