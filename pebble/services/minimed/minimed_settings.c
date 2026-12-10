@@ -13,7 +13,8 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 // Shares the pump-pairing settings file (minimed_sake_service.c) rather than opening a second one
 // -- this is one more small key in the same 256-byte budget, not a reason to pay for another file.
 #define MINIMED_SETTINGS_FILE     "/minimedsake"
-#define MINIMED_SETTINGS_MAX_SIZE 256
+// An overwrite needs room for the old and the new record, so the file must hold twice its data.
+#define MINIMED_SETTINGS_MAX_SIZE 512
 static const char s_alerts_key[] = "alerts";
 // Features are stored as the mask of those switched off, so a feature added later defaults on.
 // The older "features" key held the enabled mask with only MINIMED_FEATURE_HYPO; it is read once
@@ -34,6 +35,8 @@ static const char s_tank_alerts_key[] = "tankAlerts";
 static uint8_t s_tank_alerts;
 static const char s_hypo_treat_key[] = "hypoTreat";
 static uint8_t s_hypo_treat_pct = MINIMED_HYPO_TREAT_DEFAULT;
+static const char s_meal_alert_key[] = "mealAlert";
+static uint8_t s_meal_alert_pct = MINIMED_MEAL_ALERT_DEFAULT;
 static const char s_unit_mgdl_key[] = "unitMgdl";
 static bool s_unit_mgdl;
 
@@ -75,6 +78,10 @@ void minimed_settings_init(void) {
       v <= 100) {
     s_hypo_treat_pct = v;
   }
+  if (pbl_settings_get(&fd, s_meal_alert_key, sizeof(s_meal_alert_key), &v, sizeof(v)) == 0 &&
+      v <= 100) {
+    s_meal_alert_pct = v;
+  }
   if (pbl_settings_get(&fd, s_unit_mgdl_key, sizeof(s_unit_mgdl_key), &v, sizeof(v)) == 0 &&
       v <= 1) {
     s_unit_mgdl = (v != 0);
@@ -96,6 +103,10 @@ bool minimed_settings_alert_enabled(bool is_low) {
 
 bool minimed_settings_hypo_alert_enabled(void) {
   return (s_alerts_mask & MINIMED_ALERT_HYPO_MODEL) != 0;
+}
+
+bool minimed_settings_meal_alert_enabled(void) {
+  return (s_alerts_mask & MINIMED_ALERT_MEAL) != 0;
 }
 
 bool minimed_settings_hypo_dnd_bypass_enabled(void) {
@@ -149,6 +160,32 @@ void minimed_settings_set_hypo_treat_pct(uint8_t pct) {
   PBL_LOG_INFO("minimed: settings hypo treat %u -> %u pct", s_hypo_treat_pct, pct);
   s_hypo_treat_pct = pct;
   launcher_task_add_callback(prv_store_hypo_treat_cb, (void *)(uintptr_t)pct);
+}
+
+uint8_t minimed_settings_get_meal_alert_pct(void) {
+  return s_meal_alert_pct;
+}
+
+static void prv_store_meal_alert_cb(void *data) {
+  const uint8_t v = (uint8_t)(uintptr_t)data;
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, MINIMED_SETTINGS_FILE, MINIMED_SETTINGS_MAX_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: settings persist open fail");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_meal_alert_key, sizeof(s_meal_alert_key), &v, sizeof(v)) != 0) {
+    PBL_LOG_WRN("minimed: settings persist set fail");
+  }
+  pbl_settings_close(&fd);
+}
+
+void minimed_settings_set_meal_alert_pct(uint8_t pct) {
+  if (pct > 100 || pct == s_meal_alert_pct) {
+    return;
+  }
+  PBL_LOG_INFO("minimed: settings meal alert %u -> %u pct", s_meal_alert_pct, pct);
+  s_meal_alert_pct = pct;
+  launcher_task_add_callback(prv_store_meal_alert_cb, (void *)(uintptr_t)pct);
 }
 
 bool minimed_settings_get_unit_mgdl(void) {

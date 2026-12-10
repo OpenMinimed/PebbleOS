@@ -184,6 +184,32 @@ int pbl_mbox_send(const struct pbl_mbox_chan *chan, const void *msg) {
   return ret;
 }
 
+int pbl_mbox_retry(const struct pbl_mbox_chan *chan) {
+  const struct pbl_mbox_controller *ctrl = chan->ctrl;
+  struct pbl_mbox_chan_state *st;
+  int idx = prv_xlate(chan);
+  int ret;
+
+  if (idx < 0) {
+    return idx;
+  }
+
+  st = &ctrl->chans[idx];
+
+  pbl_irq_lock();
+  if (st->cl == nullptr || !st->tx_active) {
+    ret = -EINVAL;
+  } else if (ctrl->ops->clear_tx == nullptr) {
+    ret = -EOPNOTSUPP;
+  } else {
+    ctrl->ops->clear_tx(ctrl, (uint8_t)idx);
+    ret = ctrl->ops->send_data(ctrl, (uint8_t)idx, st->tx_msg);
+  }
+  pbl_irq_unlock();
+
+  return ret;
+}
+
 void pbl_mbox_chan_received(const struct pbl_mbox_controller *ctrl, uint8_t idx, const void *msg) {
   struct pbl_mbox_chan_state *st;
 

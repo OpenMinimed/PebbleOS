@@ -99,7 +99,8 @@ static bool s_gateway_addr_known;
 static ble_addr_t s_gateway_addr;
 
 #define MINIMED_SETTINGS_FILE     "/minimedsake"
-#define MINIMED_SETTINGS_MAX_SIZE 256
+// The same file as minimed_settings.c: both must open it with the same size.
+#define MINIMED_SETTINGS_MAX_SIZE 512
 static const char s_paired_setting_key[] = "paired";
 static const char s_pump_addr_key[] = "pumpaddr";
 

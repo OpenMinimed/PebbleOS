@@ -11,7 +11,7 @@ Generations count backwards: 0 is the current boot, 1 the previous one, and so o
 Caveat worth knowing before you rely on an old generation: PBL_LOG lines are stored *hashed*, and
 the hashes change between firmware builds. Reading back a boot logged by an older firmware needs
 that firmware's dictionary, so pass `--dict build/minimed-<board>-<git describe>-<desc>.loghash.json` (minimed-build.sh
-archives one next to every .pbz). With the wrong dict those lines stay as raw `NL:xxxx`.
+archives one next to every .pbz, one per slot on obelix and getafix). With the wrong dict those lines stay as raw `NL:xxxx`.
 
 Usage (needs the USB tunnel and Developer Connection, same as `pebble logs`):
 
