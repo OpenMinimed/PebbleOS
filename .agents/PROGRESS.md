@@ -220,7 +220,8 @@ Details worth knowing:
 - **The dict is per build.** Log lines are stored hashed and the hashes change every build, so an
   older generation needs that firmware's dictionary. `minimed-build.sh` now archives one next to each
   `.pbz` as `minimed-<board>-<describe>-<desc>.loghash.json` (`<describe>` = `git describe --dirty
-  --always` for that build); pass it with `--dict`. Without the right dict the lines come back as
+  --always` for that build; `_slot0` / `_slot1` before `.loghash` on obelix and getafix, because the
+  two slots' dicts differ: use the one of the slot that ran); pass it with `--dict`. Without the right dict the lines come back as
   raw `NL:xxxx`.
 - Requires **Developer Connection** enabled in the Pebble app, and a live phone session — NORMAL or
   DUAL, no toggle needed since v62. Re-pairing
@@ -283,6 +284,13 @@ library would reuse.
   (sugar_predictor's `c20_h32`: 20 terms → 32 int8 units, ~1.5 KB).
 - `minimed_hypo.{c,h}` + `minimed_hypo_model.h` — treat-or-wait scoring for a falling low, reusing
   the 4-hour window the predictor builds.
+- `minimed_meal.{c,h}` + `minimed_meal_model.h` — meal detector: 25 features from the same window
+  (the insulin of the last 45 minutes is hidden on purpose) into a 32-16-1 int8 net (~1.4 KB of
+  weights), trained on MetaboNet subjects in `sugar_predictor/meal`. Score as a percentage, the alert
+  gate (no bolus in 45 minutes, no reading under 70 mg/dL in the last hour) and the host test against
+  `meal_testvec.bin`. On held-out subjects 1.5 ungated alerts a day (0.8 past the gate) find 42 % of
+  meals that rose 40 mg/dL or more, against 37 % for a 20-minute rise rule; unbolused meals that
+  rose: 48 % at 1 gated alert a day. Alert off until switched on in the menu.
 - `minimed_set_reminder.{c,h}`, `minimed_sensor_reminder.{c,h}` — the two reminder state machines.
 - `pebble_glucose_protocol.h` — a verbatim copy of the spec's generated header; must stay
   byte-identical to the watchface's `src/c/protocol.h`.
@@ -295,6 +303,9 @@ library would reuse.
   serialiser (one op at a time, busy flag + pending mask), the setup chain, the CGM/IOB/status
   reads, the history/backfill path, and the alarm, reminder, predictor and hypo plumbing.
   Event-driven; never calls NimBLE.
+- `minimed_meal_check.c` — runs the meal detector on every live reading and pops up "Meal detected?"
+  (score, rise over 15 and 30 minutes) past the level set in the menu (default 21 %), one alert per
+  2 hours at most. Compiled out with `CONFIG_MINIMED_MEAL` (needs the predictor).
 - `minimed_transport.h` — the GATT-client ops on named characteristics; results are posted back as
   events. Mirrors the SDK's `ble_client_*` API on purpose.
 - `minimed_sake_sender.c` — the watchface sink: a loopback CommSession, one push per completed op
