@@ -20,7 +20,19 @@ watch pops up a notification.
 - A low is a glucose below 70 mg/dL (3.9 mmol/L).
 - The alert can ring through Quiet Time. It is on by default, because a predicted low should wake
   the wearer like a real pump alarm.
-- The model runs only when the glucose falls fast enough to matter.
+- The model runs when the glucose is at or below 108 mg/dL (6.0 mmol/L) and lower than 15 minutes
+  ago. It also runs earlier, when a very fast fall would reach 70 mg/dL within 30 minutes.
+
+## Accuracy
+
+The model estimates the chance that the glucose goes below 70 mg/dL in the next hour if nothing
+is eaten. On held-out subjects of the public data (52 813 episodes without treatment, 37.8% of
+them went low) the area under the ROC curve (AUROC) is 0.82 (95% interval 0.81 to 0.83). The
+chance is calibrated to within 1%. For a fall to below 54 mg/dL the AUROC is 0.86. A trend rule
+scores 0.77 and a plain persistence rule 0.70 on the same episodes.
+
+On the wearer's own episodes the sample is small, and the AUROC is about 0.72. A model with three
+parameters does as well there. The figures come from the `sugar_predictor` project.
 
 ## Limits
 

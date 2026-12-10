@@ -14,11 +14,21 @@ recent glucose readings, the insulin the pump delivered and the meals it logged.
 trained in the `sugar_predictor` project. The code is plain C in `core/minimed_predict.c`, with the
 weights in `core/minimed_predict_model.h`.
 
+The model is a population model trained on the public MetaboNet data. It is not fitted to one
+wearer.
+
+## Accuracy
+
+On the MetaboNet test set the model has a 30-minute RMSE of 20.2 mg/dL (95% interval 19.4 to 21.0)
+and a mean absolute relative difference (MARD) of 10.9%. A 9-term linear model scores 21.7 mg/dL
+RMSE on the same data. The figures come from the `sugar_predictor` project and measure the model
+on other people's data. The watch measures the model on the wearer, see the running score below.
+
 The forecast needs a window of history. The backfill after a connect fills it. Until the backfill
 gives enough history, the forecast stays off. When the pump link goes down, the forecast stops
 until the next backfill.
 
-## Accuracy score
+## Running score on the wearer
 
 The watch scores each forecast when it comes due, 30 minutes after it was made. It keeps a running
 root mean square error (RMSE) of the forecast, and the RMSE of a "carry the last value forward"
