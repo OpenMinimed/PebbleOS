@@ -9,7 +9,7 @@ MiniMed app.
 ## Infusion set reminder
 
 The pump does not report an infusion set change. The watch infers it: a reservoir that grows by
-more than 1 unit means the wearer changed the reservoir, and the set is changed with it.
+more than 10 units means the wearer changed the reservoir, and the set is changed with it.
 
 - The first reservoir reading only sets a baseline. The reminders start after the next observed
   increase, because the earlier set date is unknown.

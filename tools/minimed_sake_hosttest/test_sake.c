@@ -744,7 +744,11 @@ static void section_set_reminder(void) {
   check("reservoir decline does not reset set date",
         !minimed_set_reminder_observe_reservoir(&state, 199000, monday_evening + 60) &&
             state.set_started_at == 0);
-  check("reservoir increase over 1 IU marks a new set",
+  check("reservoir increase of 10 IU or less is not a change",
+        !minimed_set_reminder_observe_reservoir(&state, 209000, monday_evening + 90) &&
+            !minimed_set_reminder_observe_reservoir(&state, 219000, monday_evening + 100) &&
+            state.set_started_at == 0);
+  check("reservoir increase over 10 IU marks a new set",
         minimed_set_reminder_observe_reservoir(&state, 250000, monday_evening + 120) &&
             state.set_started_at == monday_evening + 120);
 
