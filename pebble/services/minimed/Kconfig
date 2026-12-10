@@ -26,3 +26,12 @@ config MINIMED_EXPORT
       Read the pump's event log after the newest sequence number a history server holds, and send
       the raw records to a watchface that announces CAP_HISTORY_EXPORT, which forwards them. The
       pump is the buffer, so the watch stores nothing. About 2 KB of flash and 0.7 KB of RAM.
+
+config MINIMED_INVENTORY
+    bool "MiniMed supply inventory"
+    depends on MINIMED_SAKE
+    default y
+    help
+      Keep the stock of insulin, reservoirs, infusion sets and sensors per place (home, partner,
+      stash). When the pump shows a new reservoir or a new sensor, ask which place to take the
+      supplies from, and warn when the stock runs low. The count is a plain number of pieces.

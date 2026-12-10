@@ -16,6 +16,7 @@
 #include <applib/app_malloc.h>
 #include "minimed_forecast.h"
 #include "minimed_glucose_format.h"
+#include "minimed_inventory_ui.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
 #include "pbl/util/size.h"
@@ -84,6 +85,9 @@ typedef struct {
   MenuLayer menu;
   char pump_alerts_summary[32];
   char hypo_summary[20];
+#ifdef CONFIG_MINIMED_INVENTORY
+  char inventory_summary[16];
+#endif
   AppTimer *refresh_timer;
   ToggleWindow toggle;
   LogWindow log;
@@ -609,6 +613,17 @@ static void prv_predictor_select(MinimedSakeAppData *data) {
 }
 #endif
 
+#ifdef CONFIG_MINIMED_INVENTORY
+static const char *prv_inventory_subtitle(MinimedSakeAppData *data) {
+  minimed_inventory_ui_summary(data->inventory_summary, sizeof(data->inventory_summary));
+  return data->inventory_summary;
+}
+
+static void prv_inventory_select(MinimedSakeAppData *data) {
+  minimed_inventory_ui_push();
+}
+#endif
+
 static const char *prv_unit_subtitle(MinimedSakeAppData *data) {
   return minimed_settings_get_unit_mgdl() ? "mg/dL" : "mmol/L";
 }
@@ -627,6 +642,9 @@ static void prv_stats_select(MinimedSakeAppData *data) {
 
 static const RootItem s_root_items[] = {
   {"Stats", 0, NULL, prv_stats_select},
+#ifdef CONFIG_MINIMED_INVENTORY
+  {"Inventory", 0, prv_inventory_subtitle, prv_inventory_select, true},
+#endif
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
