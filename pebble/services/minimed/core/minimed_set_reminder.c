@@ -8,7 +8,9 @@
 #include <stddef.h>
 #include <time.h>
 
-#define RESERVOIR_CHANGE_MIN_MU 1000
+// A fresh reservoir is filled with far more than a drop of insulin: a jump below this is a reading
+// that moved, not a change.
+#define RESERVOIR_CHANGE_MIN_MU 10000
 #define THIRD_DAY_OFFSET 3
 
 uint32_t minimed_set_reminder_day_key(uint32_t now) {
