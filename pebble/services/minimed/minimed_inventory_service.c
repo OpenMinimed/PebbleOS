@@ -1,0 +1,184 @@
+/* SPDX-FileCopyrightText: 2026 Pal Marci */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "minimed_inventory_service.h"
+
+#ifdef CONFIG_MINIMED_INVENTORY
+
+#include "kernel/event_loop.h"
+#include "popups/minimed_alert_popup.h"
+#include "popups/minimed_inventory_popup.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <pbl/kernel/mutex.h>
+#include <pbl/logging/logging.h>
+#include <pbl/settings/settings.h>
+
+PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
+
+#define INV_FILE      "/minimedinv"
+#define INV_FILE_SIZE 128 // twice the stock and the sensor start: an overwrite holds both
+
+static const char s_inv_key[] = "inv";
+static const char s_sensor_key[] = "sensorSeen";
+
+static MinimedInventory s_inv;
+static uint32_t s_sensor_seen; // the newest session start seen, pump clock; 0 until the first
+static bool s_loaded;
+static PBL_MUTEX_DEFINE(s_lock);
+
+// On the launcher task. A copy goes out, so the stock can change while the write runs.
+static void prv_store_cb(void *unused) {
+  uint8_t blob[MINIMED_INV_BLOB_SIZE];
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const size_t len = minimed_inventory_serialize(&s_inv, blob, sizeof(blob));
+  const uint32_t sensor_seen = s_sensor_seen;
+  pbl_mutex_unlock(&s_lock);
+
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, INV_FILE, INV_FILE_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: inventory persist open fail");
+    return;
+  }
+  const int inv_rc = pbl_settings_set(&fd, s_inv_key, sizeof(s_inv_key), blob, len);
+  const int sensor_rc =
+      pbl_settings_set(&fd, s_sensor_key, sizeof(s_sensor_key), &sensor_seen, sizeof(sensor_seen));
+  if (inv_rc != 0 || sensor_rc != 0) {
+    PBL_LOG_WRN("minimed: inventory persist set fail");
+  }
+  pbl_settings_close(&fd);
+}
+
+static void prv_store(void) {
+  launcher_task_add_callback(prv_store_cb, NULL);
+}
+
+// On the launcher task.
+static void prv_ask_cb(void *unused) {
+  minimed_inventory_popup_push();
+}
+
+static void prv_event(uint8_t item_mask, const char *what) {
+  bool ask;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  ask = minimed_inventory_configured(&s_inv);
+  if (ask) {
+    minimed_inventory_add_pending(&s_inv, item_mask);
+  }
+  pbl_mutex_unlock(&s_lock);
+  if (!ask) {
+    return; // no place is on: the feature is not in use
+  }
+  PBL_LOG_INFO("minimed: inventory: %s", what);
+  prv_store();
+  launcher_task_add_callback(prv_ask_cb, NULL);
+}
+
+void minimed_inv_load(void) {
+  MinimedInventory loaded;
+  uint8_t blob[MINIMED_INV_BLOB_SIZE];
+  uint32_t sensor_seen = 0;
+  struct pbl_settings_file fd;
+  if (pbl_settings_open(&fd, INV_FILE, INV_FILE_SIZE) != 0) {
+    return;
+  }
+  const bool have = pbl_settings_get(&fd, s_inv_key, sizeof(s_inv_key), blob, sizeof(blob)) == 0;
+  pbl_settings_get(&fd, s_sensor_key, sizeof(s_sensor_key), &sensor_seen, sizeof(sensor_seen));
+  pbl_settings_close(&fd);
+
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  if (have) {
+    minimed_inventory_init(&loaded);
+    if (minimed_inventory_deserialize(&loaded, blob, sizeof(blob))) {
+      s_inv = loaded;
+    }
+  }
+  s_sensor_seen = sensor_seen;
+  s_loaded = true;
+  pbl_mutex_unlock(&s_lock);
+}
+
+void minimed_inv_reservoir_changed(void) {
+  prv_event(MINIMED_INV_EVENT_RESERVOIR, "new reservoir");
+}
+
+void minimed_inv_sensor_session(uint32_t pump_start) {
+  if (pump_start == 0) {
+    return;
+  }
+  bool changed;
+  bool first;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  first = s_sensor_seen == 0;
+  changed = !first && pump_start > s_sensor_seen;
+  if (first || changed) {
+    s_sensor_seen = pump_start;
+  }
+  pbl_mutex_unlock(&s_lock);
+  if (first || changed) {
+    prv_store();
+  }
+  if (changed) {
+    prv_event(MINIMED_INV_EVENT_SENSOR, "new sensor");
+  }
+}
+
+void minimed_inv_get(MinimedInventory *out) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  *out = s_inv;
+  pbl_mutex_unlock(&s_lock);
+}
+
+void minimed_inv_set_active(uint8_t place, bool active) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  minimed_inventory_set_active(&s_inv, place, active);
+  pbl_mutex_unlock(&s_lock);
+  prv_store();
+}
+
+void minimed_inv_set_count(uint8_t place, MinimedInvItem item, uint16_t count) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  minimed_inventory_set_count(&s_inv, place, item, count);
+  pbl_mutex_unlock(&s_lock);
+  prv_store();
+}
+
+static const char *const s_item_names[MINIMED_INV_ITEM_COUNT] = {
+  "Insulin", "Reservoirs", "Sets", "Sensors"
+};
+
+uint8_t minimed_inv_book(uint8_t place, uint8_t item_mask) {
+  char body[48] = "";
+  size_t used = 0;
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const uint8_t short_mask = minimed_inventory_book(&s_inv, place, item_mask);
+  const uint8_t low = minimed_inventory_low_mask(&s_inv) & item_mask;
+  for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
+    if ((low & MINIMED_INV_BIT(item)) != 0 && used < sizeof(body)) {
+      used += (size_t)snprintf(body + used, sizeof(body) - used, "%s%s %u", used > 0 ? ", " : "",
+                               s_item_names[item],
+                               (unsigned)minimed_inventory_total(&s_inv, (MinimedInvItem)item));
+    }
+  }
+  pbl_mutex_unlock(&s_lock);
+  prv_store();
+  if (low != 0) {
+    minimed_alert_popup_push("Low stock", body, false);
+  }
+  return short_mask;
+}
+
+void minimed_inv_skip(uint8_t item_mask) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  minimed_inventory_skip(&s_inv, item_mask);
+  pbl_mutex_unlock(&s_lock);
+  prv_store();
+}
+
+void minimed_inv_ask(void) {
+  launcher_task_add_callback(prv_ask_cb, NULL);
+}
+
+#endif // CONFIG_MINIMED_INVENTORY

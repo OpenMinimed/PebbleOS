@@ -14,6 +14,7 @@ code does not fit next to the stock features, so the asterix build trades featur
 | `CONFIG_SERVICE_VOICE_ENDPOINT` | `n` | Removes voice dictation and its speex codec. About 44 KiB of flash. |
 | `CONFIG_MINIMED_PREDICTOR` | `n` | The [forecast](forecast.md) needs about 5.9 KiB, and the build has 3.9 KiB left. The [hypo model](hypo-model.md) goes with it. |
 | `CONFIG_MINIMED_EXPORT` | `n` | The [history export](history-export.md) saves about 2.1 KiB of flash and 0.7 KiB of RAM. |
+| `CONFIG_MINIMED_INVENTORY` | `n` | The [supply inventory](inventory.md) does not fit in the flash that is left. |
 
 `CONFIG_MINIMED_STUB_VOICE` turns on by itself when a MiniMed build removes voice. Upstream code
 calls the voice service without a check (the dictation window, the process manager, the service
