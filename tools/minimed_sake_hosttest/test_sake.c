@@ -2120,7 +2120,7 @@ static void section_inventory(void) {
   check("there is nothing to suggest",
         minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == MINIMED_INV_NO_PLACE);
   check("fixed place names", strcmp(minimed_inventory_place_name(0), "Home") == 0 &&
-                                 strcmp(minimed_inventory_place_name(1), "Partner") == 0 &&
+                                 strcmp(minimed_inventory_place_name(1), "Darling") == 0 &&
                                  strcmp(minimed_inventory_place_name(2), "Stash") == 0 &&
                                  minimed_inventory_place_name(3)[0] == '\0');
 

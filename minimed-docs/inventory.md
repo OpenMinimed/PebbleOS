@@ -22,7 +22,7 @@ Four supplies, counted as pieces:
 A piece is whatever the wearer decides: a vial or a pen counts as 1 insulin. The watch does not
 convert units. A wearer with a large vial that lasts for several reservoirs sets the count to match.
 
-The places are fixed, because the watch has no keyboard: **Home**, **Partner** and **Stash**. Each
+The places are fixed, because the watch has no keyboard: **Home**, **Darling** and **Stash**. Each
 one is switched on or off in the menu. A place that is off keeps its counts, but takes no part in
 the totals or the questions. Without a place that is on, the feature stays quiet.
 
