@@ -32,6 +32,6 @@ config MINIMED_INVENTORY
     depends on MINIMED_SAKE
     default y
     help
-      Keep the stock of insulin, reservoirs, infusion sets and sensors per place (home, partner,
+      Keep the stock of insulin, reservoirs, infusion sets and sensors per place (home, darling,
       stash). When the pump shows a new reservoir or a new sensor, ask which place to take the
       supplies from, and warn when the stock runs low. The count is a plain number of pieces.
