@@ -9,7 +9,7 @@
 #define BLOB_HEADER  (2 + 2 * MINIMED_INV_ITEM_COUNT)
 #define ACTIVE_ALL   ((1u << MINIMED_INV_PLACES) - 1u)
 
-static const char *const s_place_names[MINIMED_INV_PLACES] = {"Home", "Partner", "Stash"};
+static const char *const s_place_names[MINIMED_INV_PLACES] = {"Home", "Darling", "Stash"};
 
 // A new purchase is due when the total is at or below this.
 static const uint16_t s_low_level[MINIMED_INV_ITEM_COUNT] = {
