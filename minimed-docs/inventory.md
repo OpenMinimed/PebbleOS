@@ -10,7 +10,7 @@ the stock runs low.
 
 ## What it keeps
 
-Seven supplies:
+Eight supplies:
 
 | Supply | Decimal | Used by |
 |---|---|---|
@@ -21,10 +21,11 @@ Seven supplies:
 | Prefilled pens | yes | Nothing. Only the wearer changes the count. |
 | Needles | no | Nothing. Only the wearer changes the count. |
 | Solvent | yes | Nothing. Only the wearer changes the count. |
+| Tape | no | Nothing. Only the wearer changes the count. |
 
-Solvent is the adhesive remover (medical benzine) for the skin. No pump event uses the last three,
-so the watch never books them and never warns about them. The wearer lowers them by hand in the
-menu.
+Solvent is the adhesive remover (medical benzine) for the skin. Tape is the adhesive tape that
+holds the sensor and the set. No pump event uses the last four, so the watch never books them and
+never warns about them. The wearer lowers them by hand in the menu.
 
 A piece is a vial, a cartridge or whatever holds the insulin. The watch does not convert units.
 The items with a decimal count in tenths of a piece, so a part of a vial is 0.5. The largest count
@@ -83,7 +84,7 @@ After a booking, a notification `Low stock` lists the supplies whose total fell 
 
 ## Storage
 
-The stock is 70 bytes in the settings file `/minimedinv`, together with the time each place changed last (one UTC
+The stock is 78 bytes in the settings file `/minimedinv`, together with the time each place changed last (one UTC
 timestamp per place) and the last sensor session start. It is written a moment after each change.
 
 ## Limits

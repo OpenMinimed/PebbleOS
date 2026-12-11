@@ -26,6 +26,7 @@ typedef enum {
   MINIMED_INV_PEN,     //!< prefilled pen, counted by hand only; a part is a decimal
   MINIMED_INV_NEEDLE,  //!< pen needle, counted by hand only
   MINIMED_INV_SOLVENT, //!< adhesive remover (medical benzine), by hand only; a part is a decimal
+  MINIMED_INV_TAPE,    //!< adhesive tape, by hand only
   MINIMED_INV_ITEM_COUNT,
 } MinimedInvItem;
 
