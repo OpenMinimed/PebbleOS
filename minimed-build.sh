@@ -73,7 +73,7 @@ else
   BOARD=asterix                                 # Pebble 2 Duo (nRF52840)
   # The predictor costs ~3.7 KB of kernel heap, enough to fail HEAP_FLOOR. Pass
   # -DCONFIG_MINIMED_PREDICTOR=y to build it anyway.
-  CORE_CFG="-DCONFIG_MINIMED_SAKE=y -DCONFIG_SERVICE_VOICE_ENDPOINT=n -DCONFIG_MINIMED_PREDICTOR=n -DCONFIG_MINIMED_EXPORT=n"
+  CORE_CFG="-DCONFIG_MINIMED_SAKE=y -DCONFIG_SERVICE_VOICE_ENDPOINT=n -DCONFIG_MINIMED_PREDICTOR=n -DCONFIG_MINIMED_EXPORT=n -DCONFIG_MINIMED_INVENTORY=n"
   SLOTS=()                                      # one slot: no -DCONFIG_FIRMWARE_SLOT
   NEED_TAG=0
   VERIFY_BAND=0
@@ -163,6 +163,19 @@ archive_elf() {
   mkdir -p build/elfs
   cp "$dir/pebbleos.elf" "$elf"
   echo ">> archived: $elf"
+  # The loghash dictionary goes next to the .pbz. PBL_LOG lines are stored hashed and the hashes
+  # change between builds, so without the matching dict tools/dump_flash_logs.py cannot read back a
+  # log written by an older firmware. The two slots' dicts differ (the build ID is in them), so each
+  # slot keeps its own. The build writes it as log.dict.json (pebbleos_loghash_dict.json before).
+  local dict
+  for dict in "$dir/log.dict.json" "$dir/pebbleos_loghash_dict.json"; do
+    if [ -f "$dict" ]; then
+      cp "$dict" "build/minimed-${BOARD_SHORT}-${DESCRIBE}${DESC_SUFFIX}${slot:+_slot${slot}}.loghash.json"
+      echo ">> archived: loghash dictionary"
+      return 0
+    fi
+  done
+  echo ">> WARNING: no loghash dictionary in $dir; logs of this build cannot be decoded later." >&2
 }
 
 # Fail a build whose kernel heap is below HEAP_FLOOR. Run on the ELF after linking, so new statics
@@ -205,12 +218,6 @@ else
   done
 fi
 
-# Keep this build's loghash dictionary next to the .pbz. PBL_LOG lines are stored hashed and the
-# hashes change between builds, so without the matching dict tools/dump_flash_logs.py cannot read
-# back a log written by an older firmware. (SAME dict for both slots.)
-if [ -f "$dir/pebbleos_loghash_dict.json" ]; then
-  cp "$dir/pebbleos_loghash_dict.json" "build/minimed-${BOARD_SHORT}-${DESCRIBE}${DESC_SUFFIX}.loghash.json"
-fi
 # The Kconfig result, since -DCONFIG_* arguments are not in the commit.
 cp "$dir/.config" "build/minimed-${BOARD_SHORT}-${DESCRIBE}${DESC_SUFFIX}.config"
 
