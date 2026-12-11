@@ -19,7 +19,7 @@
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define INV_FILE      "/minimedinv"
-#define INV_FILE_SIZE 128 // twice the stock and the sensor start: an overwrite holds both
+#define INV_FILE_SIZE 512
 
 static const char s_inv_key[] = "inv";
 static const char s_sensor_key[] = "sensorSeen";
@@ -46,7 +46,7 @@ static void prv_store_cb(void *unused) {
   const int sensor_rc =
       pbl_settings_set(&fd, s_sensor_key, sizeof(s_sensor_key), &sensor_seen, sizeof(sensor_seen));
   if (inv_rc != 0 || sensor_rc != 0) {
-    PBL_LOG_WRN("minimed: inventory persist set fail");
+    PBL_LOG_WRN("minimed: inventory persist set fail %d %d", inv_rc, sensor_rc);
   }
   pbl_settings_close(&fd);
 }
