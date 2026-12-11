@@ -40,8 +40,9 @@ the totals or the questions. Without a place that is on, the feature stays quiet
 ### Setting up
 
 After a pharmacy visit, open **Inventory**, open a place (the rows with an arrow), switch it on, and set the count of each
-supply. An item with a decimal is set in two steps: the whole pieces, then the tenths. Each place shows
-when its counts changed last, as a date and a time, in the last row. The **Total stock** row shows the sum over the places that are on.
+supply. An item with a decimal is set on one screen: Up and Down change the whole pieces, OK adds a
+tenth (after .9 comes .0), and Back stores the value and leaves. Each place shows when its counts
+changed last, as a date and a time in the local time zone, in the last row. The **Total stock** row shows the sum over the places that are on.
 
 ### A change is seen
 
