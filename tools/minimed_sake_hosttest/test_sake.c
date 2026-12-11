@@ -2236,7 +2236,7 @@ static void section_inventory(void) {
   inv.last_place[MINIMED_INV_SET] = 2;
   uint8_t blob[MINIMED_INV_BLOB_SIZE];
   const size_t size = minimed_inventory_serialize(&inv, blob, sizeof(blob));
-  check("stored size", size == MINIMED_INV_BLOB_SIZE && size == 2 + 14 + 42 + 12);
+  check("stored size", size == MINIMED_INV_BLOB_SIZE && size == 2 + 16 + 48 + 12);
   check("a small buffer is refused", minimed_inventory_serialize(&inv, blob, size - 1) == 0);
   MinimedInventory back;
   minimed_inventory_init(&back);
@@ -2258,28 +2258,32 @@ static void section_inventory(void) {
   memcpy(bad, blob, size);
   bad[1] = 0xFF;                      // places that do not exist
   bad[2 + MINIMED_INV_SET] = 7;       // last place out of range
-  bad[16] = 0xFF;                     // count 0xFFFF
-  bad[17] = 0xFF;
+  bad[2 + 2 * MINIMED_INV_ITEM_COUNT] = 0xFF; // count 0xFFFF
+  bad[3 + 2 * MINIMED_INV_ITEM_COUNT] = 0xFF;
   // The items counted by hand, and the decimals.
   minimed_inventory_init(&inv);
   minimed_inventory_set_active(&inv, 0, true);
   check("an empty hand-counted item does not warn",
         (minimed_inventory_low_mask(&inv) &
          (MINIMED_INV_BIT(MINIMED_INV_PEN) | MINIMED_INV_BIT(MINIMED_INV_NEEDLE) |
-          MINIMED_INV_BIT(MINIMED_INV_SOLVENT))) == 0);
+          MINIMED_INV_BIT(MINIMED_INV_SOLVENT) | MINIMED_INV_BIT(MINIMED_INV_TAPE))) == 0);
   minimed_inventory_set_active(&inv, 2, true);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_NEEDLE, 50);
   minimed_inventory_set_count(&inv, 2, MINIMED_INV_NEEDLE, 20);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_SOLVENT, 15);
   minimed_inventory_set_count(&inv, 2, MINIMED_INV_SOLVENT, 12);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_TAPE, 8);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_TAPE, 4);
   check("the hand-counted items add up over the places",
         minimed_inventory_total(&inv, MINIMED_INV_NEEDLE) == 70 &&
-            minimed_inventory_total(&inv, MINIMED_INV_SOLVENT) == 27);
+            minimed_inventory_total(&inv, MINIMED_INV_SOLVENT) == 27 &&
+            minimed_inventory_total(&inv, MINIMED_INV_TAPE) == 12);
   minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
   minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
   check("no event uses a hand-counted item",
         minimed_inventory_count(&inv, 0, MINIMED_INV_NEEDLE) == 50 &&
-            minimed_inventory_count(&inv, 0, MINIMED_INV_SOLVENT) == 15);
+            minimed_inventory_count(&inv, 0, MINIMED_INV_SOLVENT) == 15 &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_TAPE) == 8);
 
   // Decimals: stored in tenths.
   check("the items with a decimal are scaled by ten",
@@ -2287,7 +2291,8 @@ static void section_inventory(void) {
             minimed_inventory_item_scale(MINIMED_INV_PEN) == 10 &&
             minimed_inventory_item_scale(MINIMED_INV_SOLVENT) == 10 &&
             minimed_inventory_item_scale(MINIMED_INV_SENSOR) == 1 &&
-            minimed_inventory_item_scale(MINIMED_INV_NEEDLE) == 1);
+            minimed_inventory_item_scale(MINIMED_INV_NEEDLE) == 1 &&
+            minimed_inventory_item_scale(MINIMED_INV_TAPE) == 1);
   check("the maximum is 999 pieces or 999.9",
         minimed_inventory_item_max(MINIMED_INV_SENSOR) == 999 &&
             minimed_inventory_item_max(MINIMED_INV_SOLVENT) == 9999);

@@ -30,8 +30,8 @@ typedef struct {
 
 static bool s_open;
 
-static const char *const s_short_names[MINIMED_INV_ITEM_COUNT] = {"Ins", "Res", "Set", "Sen",
-                                                                  "Pen", "Ndl", "Sol"};
+// Only the items that a pump event uses are asked about, so only they need a short name.
+static const char *const s_short_names[MINIMED_INV_EVENT_ITEMS] = {"Ins", "Res", "Set", "Sen"};
 
 // The pending items that belong to one event: a reservoir change first, then a sensor.
 static uint8_t prv_event_mask(uint8_t pending) {
@@ -59,7 +59,7 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *inde
       snprintf(title, sizeof(title), "%s", minimed_inventory_place_name(place));
     }
     size_t used = 0;
-    for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
+    for (int item = 0; item < MINIMED_INV_EVENT_ITEMS; item++) {
       if ((data->item_mask & MINIMED_INV_BIT(item)) != 0) {
         char count[12];
         minimed_inventory_format((MinimedInvItem)item,
