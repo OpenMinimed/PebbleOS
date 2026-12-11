@@ -21,6 +21,7 @@
 #include "minimed_history.h"
 #include "minimed_export.h"
 #include "minimed_idd_flags.h"
+#include "minimed_inventory_service.h"
 #include "minimed_iob.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -1746,6 +1747,7 @@ static void prv_status_publish_if_done(uint8_t completed_op) {
       minimed_set_reminder_observe_reservoir(&s_set_reminder, s_idd_st.reservoir_mu, now)) {
     minimed_settings_set_set_reminder(s_set_reminder.set_started_at, 0);
     minimed_sake_log_evt("set change detected from reservoir increase");
+    minimed_inv_reservoir_changed();
   }
   minimed_status_update(&s_idd_st, &s_tas, now);
   char label[20];
@@ -2263,6 +2265,7 @@ static void prv_sensor_start_update(const uint8_t *plain, uint16_t len) {
                have_zone ? "pump" : "watch", (unsigned long)session_start,
                (unsigned long)watch_utc, (long)((int32_t)(session_start - watch_utc)));
   s_sensor_session_current = true;
+  minimed_inv_sensor_session(local_start);
   if (minimed_sensor_reminder_set_session_start(&s_sensor_reminder, session_start)) {
     minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
                                          s_sensor_reminder.expiration_minutes,
@@ -2909,6 +2912,7 @@ static void prv_gatt_done(const MinimedEvent *e) {
 void minimed_session_init(void) {
   minimed_settings_init();
   minimed_forecast_init();
+  minimed_inv_load();
   MinimedStatsCarbSnap carb_snap;
   uint32_t carb_hwm;
   if (minimed_carb_store_load(&carb_snap, &carb_hwm) &&

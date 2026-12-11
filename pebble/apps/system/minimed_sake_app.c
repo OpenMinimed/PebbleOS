@@ -16,6 +16,7 @@
 #include <applib/app_malloc.h>
 #include "minimed_forecast.h"
 #include "minimed_glucose_format.h"
+#include "minimed_inventory_ui.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
 #include "pbl/util/size.h"
@@ -34,13 +35,14 @@
 
 //! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
 //! model's treat threshold, which opens a number editor (0-100), or the predictor's score reset,
-//! which asks first.
+//! which asks first, or the meal detector's alert level (a number editor too).
 typedef struct {
   const char *title;
   bool is_feature;
   uint8_t bit;
   bool is_hypo_threshold;
   bool is_reset_score;
+  bool is_meal_threshold;
 } ToggleItem;
 
 typedef struct {
@@ -58,7 +60,8 @@ typedef struct {
   Window window;
   MenuLayer menu;
   const ToggleList *list;
-  NumberWindow *number; //!< the treat threshold editor, while one exists
+  NumberWindow *number; //!< the threshold editor, while one exists
+  bool editing_meal;    //!< that editor sets the meal alert level, not the treat score
 } ToggleWindow;
 
 typedef struct {
@@ -69,7 +72,7 @@ typedef struct {
   char buf[640];
 } LogWindow;
 
-#define STATS_ROWS 15
+#define STATS_ROWS 14
 
 typedef struct {
   Window window;
@@ -84,6 +87,10 @@ typedef struct {
   MenuLayer menu;
   char pump_alerts_summary[32];
   char hypo_summary[20];
+#ifdef CONFIG_MINIMED_INVENTORY
+  char inventory_summary[16];
+#endif
+  char meal_summary[20];
   AppTimer *refresh_timer;
   ToggleWindow toggle;
   LogWindow log;
@@ -293,17 +300,10 @@ static void prv_stats_refresh(StatsWindow *w) {
                   (unsigned long)(d->bolus_cu % 100), total_cu ? 100 - basal_pct : 0);
   }
   prv_stats_predictor(w, 11, v.pred_first_min);
-  if (d->ins_cov < 25) {
-    prv_stats_row(w, 12, "Carbs last 24h", "no data");
-  } else {
-    // Scaled up while less than a day of history is loaded.
-    prv_stats_row(w, 12, "Carbs last 24h", "%s%lu g", d->ins_cov < 100 ? "~" : "",
-                  (unsigned long)((d->carbs_g * 100 + d->ins_cov / 2) / d->ins_cov));
-  }
   if (d->carbs_days == 0) {
-    prv_stats_row(w, 13, "Carbs average per day", "no data");
+    prv_stats_row(w, 12, "Carbs average per day", "no data");
   } else {
-    prv_stats_row(w, 13, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
+    prv_stats_row(w, 12, "Carbs average per day", "%u g (%u %s)", (unsigned)d->carbs_avg_g,
                   (unsigned)d->carbs_days, d->carbs_days == 1 ? "day" : "days");
   }
   if (v.reservoir_mu == MINIMED_STATS_UNKNOWN_MIN) {
@@ -318,7 +318,7 @@ static void prv_stats_refresh(StatsWindow *w) {
   }
   // The build that runs, so a flashed image can be identified on the watch itself.
   const char *ver = TINTIN_METADATA.version_short;
-  prv_stats_row(w, 14, "Commit", "%s", ver[0] ? ver : "-");
+  prv_stats_row(w, 13, "Commit", "%s", ver[0] ? ver : "-");
   menu_layer_reload_data(&w->menu);
 }
 
@@ -403,6 +403,9 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   } else if (item->is_hypo_threshold) {
     snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_hypo_treat_pct());
     value = pct;
+  } else if (item->is_meal_threshold) {
+    snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_meal_alert_pct());
+    value = pct;
   } else {
     value = prv_item_on(item) ? "On" : "Off";
   }
@@ -412,23 +415,31 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
 // The treat threshold is any whole percent from 0 to 100; 32 is the model's validated cut-off.
 static void prv_threshold_selected(NumberWindow *number_window, void *context) {
   ToggleWindow *toggle = context;
-  minimed_settings_set_hypo_treat_pct((uint8_t)number_window_get_value(number_window));
+  const uint8_t value = (uint8_t)number_window_get_value(number_window);
+  if (toggle->editing_meal) {
+    minimed_settings_set_meal_alert_pct(value);
+  } else {
+    minimed_settings_set_hypo_treat_pct(value);
+  }
   menu_layer_reload_data(&toggle->menu);
   app_window_stack_remove(&number_window->window, true /* animated */);
 }
 
-static void prv_threshold_edit(ToggleWindow *toggle) {
+static void prv_threshold_edit(ToggleWindow *toggle, bool meal) {
+  toggle->editing_meal = meal;
   // The previous editor is off the window stack by now; the click handler that closed it is done.
   number_window_destroy(toggle->number);
   toggle->number = number_window_create(
-      "Treat score %", (NumberWindowCallbacks){.selected = prv_threshold_selected}, toggle);
+      meal ? "Meal score %" : "Treat score %",
+      (NumberWindowCallbacks){.selected = prv_threshold_selected}, toggle);
   if (!toggle->number) {
     return;
   }
   number_window_set_min(toggle->number, 0);
   number_window_set_max(toggle->number, 100);
   number_window_set_step_size(toggle->number, 1);
-  number_window_set_value(toggle->number, minimed_settings_get_hypo_treat_pct());
+  number_window_set_value(toggle->number, meal ? minimed_settings_get_meal_alert_pct()
+                                                 : minimed_settings_get_hypo_treat_pct());
   app_window_stack_push(&toggle->number->window, true /* animated */);
 }
 
@@ -463,8 +474,8 @@ static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) 
     prv_reset_push();
     return;
   }
-  if (item->is_hypo_threshold) {
-    prv_threshold_edit(toggle);
+  if (item->is_hypo_threshold || item->is_meal_threshold) {
+    prv_threshold_edit(toggle, item->is_meal_threshold);
     return;
   }
   prv_item_toggle(item);
@@ -593,6 +604,32 @@ static void prv_hypo_select(MinimedSakeAppData *data) {
 }
 #endif
 
+#ifdef CONFIG_MINIMED_MEAL
+static const ToggleItem s_meal_items[] = {
+  {"Enabled", true, MINIMED_FEATURE_MEAL},
+  {"Alert", false, MINIMED_ALERT_MEAL},
+  {"Alert at", false, 0, false, false, true},
+};
+static const ToggleList s_meal = {s_meal_items, ARRAY_LENGTH(s_meal_items)};
+
+// The detector reads the forecast's window, so it cannot run without it.
+static const char *prv_meal_subtitle(MinimedSakeAppData *data) {
+  if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR))
+    return "Needs predictor";
+  if (!prv_item_on(&s_meal_items[0]))
+    return "Disabled";
+  if (!prv_item_on(&s_meal_items[1]))
+    return "Alert off";
+  snprintf(data->meal_summary, sizeof(data->meal_summary), "Alert at %u%%",
+           (unsigned)minimed_settings_get_meal_alert_pct());
+  return data->meal_summary;
+}
+
+static void prv_meal_select(MinimedSakeAppData *data) {
+  prv_toggle_push(&data->toggle, &s_meal);
+}
+#endif
+
 #ifdef CONFIG_MINIMED_PREDICTOR
 static const ToggleItem s_predictor_items[] = {
   {"Enabled", true, MINIMED_FEATURE_PREDICTOR},
@@ -606,6 +643,17 @@ static const char *prv_predictor_subtitle(MinimedSakeAppData *data) {
 
 static void prv_predictor_select(MinimedSakeAppData *data) {
   prv_toggle_push(&data->toggle, &s_predictor);
+}
+#endif
+
+#ifdef CONFIG_MINIMED_INVENTORY
+static const char *prv_inventory_subtitle(MinimedSakeAppData *data) {
+  minimed_inventory_ui_summary(data->inventory_summary, sizeof(data->inventory_summary));
+  return data->inventory_summary;
+}
+
+static void prv_inventory_select(MinimedSakeAppData *data) {
+  minimed_inventory_ui_push();
 }
 #endif
 
@@ -627,6 +675,9 @@ static void prv_stats_select(MinimedSakeAppData *data) {
 
 static const RootItem s_root_items[] = {
   {"Stats", 0, NULL, prv_stats_select},
+#ifdef CONFIG_MINIMED_INVENTORY
+  {"Inventory", 0, prv_inventory_subtitle, prv_inventory_select, true},
+#endif
   {"Mode", 0, prv_mode_subtitle, prv_mode_select},
   {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
@@ -635,6 +686,9 @@ static const RootItem s_root_items[] = {
   {"Tank alert", MINIMED_FEATURE_TANK_ALERT},
 #ifdef CONFIG_MINIMED_HYPO
   {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select, true},
+#endif
+#ifdef CONFIG_MINIMED_MEAL
+  {"Meal detector", 0, prv_meal_subtitle, prv_meal_select, true},
 #endif
 #ifdef CONFIG_MINIMED_PREDICTOR
   {"Predictor", 0, prv_predictor_subtitle, prv_predictor_select, true},
@@ -648,7 +702,7 @@ static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *conte
 }
 
 // A chevron at the right edge of a row that opens a list of settings.
-static void prv_draw_chevron(GContext *ctx, const Layer *cell) {
+void minimed_app_draw_chevron(GContext *ctx, const Layer *cell) {
   const GRect bounds = layer_get_bounds_by_value(cell);
   const int16_t x = bounds.size.w - 12;
   const int16_t y = bounds.size.h / 2;
@@ -671,7 +725,7 @@ static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
   }
   menu_cell_basic_draw(ctx, cell, item->title, subtitle, NULL);
   if (item->submenu) {
-    prv_draw_chevron(ctx, cell);
+    minimed_app_draw_chevron(ctx, cell);
   }
 }
 

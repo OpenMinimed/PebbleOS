@@ -21,11 +21,14 @@
 #include <pbl/kernel/sem.h>
 #include <pbl/kernel/thread.h>
 #include <pbl/kernel/time.h>
+#include <pbl/kernel/timer.h>
 #include <pbl/logging/logging.h>
+#include <pbl/settings/settings.h>
 #include <pbl/soc/sf32lb/idle.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/math.h>
 
+#include <kernel/event_loop.h>
 // NOTE: transport.h needs os_mbuf.h to be included first
 // clang-format off
 #include <os/os_mbuf.h>
@@ -36,7 +39,9 @@
 #include <nimble/transport/hci_h4.h>
 #include <nimble/transport_impl.h>
 
-PBL_LOG_MODULE_DECLARE(nimble, CONFIG_NIMBLE_LOG_LEVEL);
+#include <lpsys.h>
+
+PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define HCI_WRITE_TIMEOUT_MS 100U
 
@@ -96,6 +101,77 @@ static atomic_bool s_lcpu_up;
 // Held while a packet is written, so that packets of two threads do not mix.
 static PBL_MUTEX_DEFINE(s_tx_lock);
 static struct hci_h4_sm s_hci_h4sm;
+
+// Faults of the transport, counted for the life of the watch: the flash log keeps a few hours, and
+// a fault that comes once a week needs weeks to judge a fix. Stored when it happens, from the
+// kernel task, so the count is in flash before anything that follows can take the watch down.
+#define DIAG_FILE      "/hcidiag"
+#define DIAG_FILE_SIZE 128 // twice the record: an overwrite holds the old and the new one
+
+struct hci_diag {
+  uint32_t lock_cmd;     // a command found the TX lock busy
+  uint32_t lock_acl;     // ACL data found the TX lock busy
+  uint32_t db_stuck;     // the LCPU did not take a doorbell
+  uint32_t db_recovered; // the LCPU took the data again after that
+  uint32_t last;         // time of the last, UTC seconds
+};
+
+static const char s_diag_key[] = "hciDiag";
+static struct hci_diag s_diag;
+
+static void prv_diag_store_cb(void *data) {
+  const struct hci_diag d = s_diag;
+  struct pbl_settings_file fd;
+
+  if (pbl_settings_open(&fd, DIAG_FILE, DIAG_FILE_SIZE) != 0) {
+    PBL_LOG_WRN("hci: diag open failed");
+    return;
+  }
+  if (pbl_settings_set(&fd, s_diag_key, sizeof(s_diag_key), &d, sizeof(d)) != 0) {
+    PBL_LOG_WRN("hci: diag store failed");
+  }
+  pbl_settings_close(&fd);
+}
+
+// Not from an interrupt
+static void prv_diag_note(uint32_t *counter) {
+  (*counter)++;
+  s_diag.last = (uint32_t)pbl_realtime();
+  launcher_task_add_callback(prv_diag_store_cb, NULL);
+}
+
+static void prv_diag_load(void) {
+  struct pbl_settings_file fd;
+
+  if (pbl_settings_open(&fd, DIAG_FILE, DIAG_FILE_SIZE) != 0) {
+    return;
+  }
+  (void)pbl_settings_get(&fd, s_diag_key, sizeof(s_diag_key), &s_diag, sizeof(s_diag));
+  pbl_settings_close(&fd);
+
+  PBL_LOG_INFO("hci: faults so far: lock busy cmd %lu acl %lu, doorbell stuck %lu recovered %lu",
+               (unsigned long)s_diag.lock_cmd, (unsigned long)s_diag.lock_acl,
+               (unsigned long)s_diag.db_stuck, (unsigned long)s_diag.db_recovered);
+}
+
+//! Lifetime fault counts: lock busy cmd, lock busy acl, doorbell stuck, doorbell recovered, and
+//! the time of the last.
+void pbl_hci_sf32lb_get_diag(uint32_t out[5]) {
+  out[0] = s_diag.lock_cmd;
+  out[1] = s_diag.lock_acl;
+  out[2] = s_diag.db_stuck;
+  out[3] = s_diag.db_recovered;
+  out[4] = s_diag.last;
+}
+
+// Take the TX lock. A busy lock is a write that would have interleaved: count and log it.
+static void prv_tx_lock(const char *what) {
+  if (pbl_mutex_lock(&s_tx_lock, PBL_NO_WAIT) != 0) {
+    PBL_LOG_WRN("hci: TX lock busy (%s)", what);
+    prv_diag_note(what[0] == 'C' ? &s_diag.lock_cmd : &s_diag.lock_acl);
+    pbl_mutex_lock(&s_tx_lock, PBL_FOREVER);
+  }
+}
 
 // Written data the LCPU has yet to take; sleep is blocked meanwhile
 static bool s_busy;
@@ -230,6 +306,98 @@ static void prv_set_busy(bool busy) {
   }
 }
 
+/* A doorbell can be lost: the LCPU may sleep, or be waking, as it rings, and then never takes it.
+ * The doorbell stays in flight, the ones behind it wait, and the data sits in the ring until the
+ * host times out a command and resets. So watch the ring after each write: with the LCPU not
+ * reading it for DB_STUCK_MS, wake LPSYS and ring again, every DB_STUCK_MS until it reads.
+ *
+ * The timer runs in the tick interrupt, so it only counts. The HCI task does the rest.
+ */
+#define DB_WD_PERIOD_MS 25U
+#define DB_STUCK_TICKS  2U
+
+static void prv_db_wd_expired(struct pbl_timer *timer);
+static struct pbl_timer s_db_wd = PBL_TIMER_INITIALIZER(prv_db_wd_expired);
+static volatile uint32_t s_db_wd_rd;
+static volatile uint32_t s_db_wd_ticks;
+static volatile bool s_db_stuck;          // the LCPU is not reading, since a retry or more
+static volatile uint32_t s_db_retry_req;  // retries the timer asks the HCI task for
+static volatile uint32_t s_db_ev_stuck;   // stuck episodes started, and the ones reported
+static volatile uint32_t s_db_ev_recover; // episodes ended, and the ones reported
+static uint32_t s_db_rep_stuck, s_db_rep_recover;
+
+static void prv_db_wd_expired(struct pbl_timer *timer) {
+  volatile struct ring *tx = prv_tx();
+
+  if (!atomic_load_explicit(&s_lcpu_up, memory_order_acquire)) {
+    return;
+  }
+
+  if (prv_ring_empty(tx) || tx->rd_idx != s_db_wd_rd) {
+    s_db_wd_rd = tx->rd_idx;
+    s_db_wd_ticks = 0;
+    if (s_db_stuck) {
+      s_db_stuck = false;
+      s_db_ev_recover++;
+      pbl_sem_give(&s_hci_data_ready);
+    }
+    if (prv_ring_empty(tx)) {
+      return; // idle: the next write starts the watch again
+    }
+  } else if (++s_db_wd_ticks >= DB_STUCK_TICKS) {
+    s_db_wd_ticks = 0;
+    if (!s_db_stuck) {
+      s_db_stuck = true;
+      s_db_ev_stuck++;
+    }
+    s_db_retry_req++;
+    pbl_sem_give(&s_hci_data_ready);
+  }
+
+  pbl_timer_start(timer, PBL_MSEC(DB_WD_PERIOD_MS));
+}
+
+static void prv_db_wd_start(void) {
+  if (pbl_timer_is_active(&s_db_wd)) {
+    return;
+  }
+  s_db_wd_rd = prv_tx()->rd_idx;
+  s_db_wd_ticks = 0;
+  pbl_timer_start(&s_db_wd, PBL_MSEC(DB_WD_PERIOD_MS));
+}
+
+// In the HCI task: ring again what the timer found stuck, and note it
+static void prv_db_wd_service(void) {
+  uint32_t retries;
+
+  pbl_irq_lock();
+  retries = s_db_retry_req;
+  s_db_retry_req = 0U;
+  pbl_irq_unlock();
+
+  if (retries > 0U && atomic_load_explicit(&s_lcpu_up, memory_order_acquire)) {
+    int ret;
+
+    soc_sf32lb_lpsys_wake();
+    ret = pbl_mbox_retry(pbl_rproc_sf32lb_get_tx_chan(BT_CONTROLLER));
+    if (ret == -EINVAL) { // the LCPU took the doorbell but not the data
+      ret = pbl_mbox_send(pbl_rproc_sf32lb_get_tx_chan(BT_CONTROLLER), nullptr);
+    }
+    soc_sf32lb_lpsys_release();
+    PBL_LOG_WRN("hci: LCPU is not reading the TX ring, rang again (%d)", ret);
+  }
+
+  while (s_db_rep_stuck != s_db_ev_stuck) {
+    s_db_rep_stuck++;
+    prv_diag_note(&s_diag.db_stuck);
+  }
+  while (s_db_rep_recover != s_db_ev_recover) {
+    s_db_rep_recover++;
+    prv_diag_note(&s_diag.db_recovered);
+    PBL_LOG_WRN("hci: LCPU is reading the TX ring again");
+  }
+}
+
 static void prv_mbox_rx(const struct pbl_mbox_client *cl, const void *msg) {
   volatile struct ring *rx = prv_rx();
 
@@ -274,7 +442,7 @@ void pbl_hci_sf32lb_dump_state(void) {
 
 // Nothing of a packet is written until all of it fits: one that times out half written would
 // leave the controller out of frame for good.
-static int prv_tx_begin(size_t len) {
+static int prv_tx_begin(size_t len, const char *what) {
   volatile struct ring *tx = prv_tx();
   uint32_t size = (uint32_t)tx->size;
   uint64_t start = pbl_uptime_ms();
@@ -288,7 +456,7 @@ static int prv_tx_begin(size_t len) {
     pbl_sem_give(&s_lcpu_ready);
   }
 
-  pbl_mutex_lock(&s_tx_lock, PBL_FOREVER);
+  prv_tx_lock(what);
 
   while (size - prv_ring_used(tx->rd_idx, tx->wr_idx, size) < len) {
     if (pbl_uptime_ms() - start >= HCI_WRITE_TIMEOUT_MS) {
@@ -315,6 +483,7 @@ static void prv_tx_end(void) {
 
   s_tx_kicks++;
   s_last_tx_ms = (uint32_t)pbl_uptime_ms();
+  prv_db_wd_start();
   (void)pbl_mbox_send(pbl_rproc_sf32lb_get_tx_chan(BT_CONTROLLER), nullptr);
 
   pbl_mutex_unlock(&s_tx_lock);
@@ -416,6 +585,8 @@ static void prv_hci_task_main(void *unused) {
 
     pbl_sem_take(&s_hci_data_ready, PBL_FOREVER);
 
+    prv_db_wd_service();
+
     while ((len = prv_ring_peek(&data)) > 0U) {
       int consumed;
 
@@ -432,6 +603,8 @@ static void prv_hci_task_main(void *unused) {
 }
 
 void ble_transport_ll_init(void) {
+  prv_diag_load();
+
   int ret;
 
   // The role may name any remote processor; the getters below take the SF32LB driver's
@@ -463,7 +636,7 @@ void ble_transport_ll_init(void) {
 static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
   int ret;
 
-  ret = prv_tx_begin(1U + OS_MBUF_PKTLEN(om));
+  ret = prv_tx_begin(1U + OS_MBUF_PKTLEN(om), h4_type == HCI_H4_ACL ? "ACL" : "ISO");
   if (ret == 0) {
     prv_tx_put(&h4_type, 1U);
     for (struct os_mbuf *x = om; x != NULL; x = SLIST_NEXT(x, om_next)) {
@@ -483,7 +656,7 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
   uint8_t h4_cmd = HCI_H4_CMD;
   int ret;
 
-  ret = prv_tx_begin(1U + sizeof(*cmd) + cmd->length);
+  ret = prv_tx_begin(1U + sizeof(*cmd) + cmd->length, "CMD");
   if (ret == 0) {
     prv_tx_put(&h4_cmd, 1U);
     prv_tx_put(cmd, sizeof(*cmd) + cmd->length);

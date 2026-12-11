@@ -11,7 +11,7 @@
 #include <string.h>
 
 #define CARB_FILE      "/minimedcarb"
-#define CARB_FILE_SIZE 512
+#define CARB_FILE_SIZE 1024 // twice the record: an overwrite holds the old and the new one
 #define CARB_VERSION   1
 static const char s_key[] = "carb";
 

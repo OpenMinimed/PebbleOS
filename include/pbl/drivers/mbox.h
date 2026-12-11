@@ -119,4 +119,18 @@ void pbl_mbox_free(const struct pbl_mbox_chan *chan);
  */
 int pbl_mbox_send(const struct pbl_mbox_chan *chan, const void *msg);
 
+=======
+/**
+ * @brief Ring again a doorbell the remote has not taken.
+ *
+ * For a remote that can miss a doorbell, e.g. one asleep: the message in flight is withdrawn and
+ * sent anew. Does nothing to the queued message.
+ *
+ * @param chan Channel, requested.
+ * @return 0 on success, -EINVAL if the channel is not requested or has no message in flight,
+ *         -EOPNOTSUPP if the provider cannot withdraw a message, or a negative errno from the
+ *         provider.
+ */
+int pbl_mbox_retry(const struct pbl_mbox_chan *chan);
+
 /** @} */
