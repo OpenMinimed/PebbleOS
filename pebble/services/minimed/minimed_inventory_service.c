@@ -11,11 +11,12 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
+#include <pbl/services/clock.h>
+#include <pbl/services/time.h>
 #include <pbl/settings/settings.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
@@ -180,10 +181,11 @@ void minimed_inv_format_updated(const MinimedInventory *inv, uint8_t place, char
     snprintf(buf, len, "Never");
     return;
   }
-  struct tm t;
-  localtime_r(&updated, &t);
-  snprintf(buf, len, "%04d-%02d-%02d %02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
-           t.tm_hour, t.tm_min);
+  struct pbl_tm t;
+  pbl_localtime_r(&updated, &t);
+  char clock[TIME_STRING_TIME_LENGTH];
+  clock_copy_time_string_timestamp(clock, sizeof(clock), updated);
+  snprintf(buf, len, "%04d-%02d-%02d %s", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, clock);
 }
 
 void minimed_inv_skip(uint8_t item_mask) {
