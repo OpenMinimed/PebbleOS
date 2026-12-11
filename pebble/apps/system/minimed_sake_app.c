@@ -702,7 +702,7 @@ static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *conte
 }
 
 // A chevron at the right edge of a row that opens a list of settings.
-static void prv_draw_chevron(GContext *ctx, const Layer *cell) {
+void minimed_app_draw_chevron(GContext *ctx, const Layer *cell) {
   const GRect bounds = layer_get_bounds_by_value(cell);
   const int16_t x = bounds.size.w - 12;
   const int16_t y = bounds.size.h / 2;
@@ -725,7 +725,7 @@ static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
   }
   menu_cell_basic_draw(ctx, cell, item->title, subtitle, NULL);
   if (item->submenu) {
-    prv_draw_chevron(ctx, cell);
+    minimed_app_draw_chevron(ctx, cell);
   }
 }
 

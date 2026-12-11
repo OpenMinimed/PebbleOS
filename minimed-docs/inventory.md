@@ -10,17 +10,26 @@ the stock runs low.
 
 ## What it keeps
 
-Four supplies, counted as pieces:
+Seven supplies:
 
-| Supply | Used by |
-|---|---|
-| Insulin | A new reservoir uses 1 |
-| Reservoirs | A new reservoir uses 1 |
-| Infusion sets | A new reservoir uses 1, because the set is changed with the reservoir |
-| Sensors | A new sensor uses 1 |
+| Supply | Decimal | Used by |
+|---|---|---|
+| Insulin | yes | A new reservoir uses 1.0 |
+| Reservoirs | no | A new reservoir uses 1 |
+| Infusion sets | no | A new reservoir uses 1, because the set is changed with the reservoir |
+| Sensors | no | A new sensor uses 1 |
+| Prefilled pens | yes | Nothing. Only the wearer changes the count. |
+| Needles | no | Nothing. Only the wearer changes the count. |
+| Solvent | yes | Nothing. Only the wearer changes the count. |
 
-A piece is whatever the wearer decides: a vial or a pen counts as 1 insulin. The watch does not
-convert units. A wearer with a large vial that lasts for several reservoirs sets the count to match.
+Solvent is the adhesive remover (medical benzine) for the skin. No pump event uses the last three,
+so the watch never books them and never warns about them. The wearer lowers them by hand in the
+menu.
+
+A piece is a vial, a cartridge or whatever holds the insulin. The watch does not convert units.
+The items with a decimal count in tenths of a piece, so a part of a vial is 0.5. The largest count
+is 999 pieces, or 999.9 with a decimal. A wearer with a large vial that lasts for several reservoirs
+sets the count to match.
 
 The places are fixed, because the watch has no keyboard: **Home**, **Darling** and **Stash**. Each
 one is switched on or off in the menu. A place that is off keeps its counts, but takes no part in
@@ -30,8 +39,9 @@ the totals or the questions. Without a place that is on, the feature stays quiet
 
 ### Setting up
 
-After a pharmacy visit, open **Inventory**, open a place, switch it on, and set the count of each
-supply. The **Total stock** row shows the sum over the places that are on.
+After a pharmacy visit, open **Inventory**, open a place (the rows with an arrow), switch it on, and set the count of each
+supply. An item with a decimal is set in two steps: the whole pieces, then the tenths. Each place shows
+when its counts changed last, as a date and a time, in the last row. The **Total stock** row shows the sum over the places that are on.
 
 ### A change is seen
 
@@ -71,8 +81,8 @@ After a booking, a notification `Low stock` lists the supplies whose total fell 
 
 ## Storage
 
-The stock is 34 bytes in the settings file `/minimedinv`, together with the last sensor session
-start. It is written a moment after each change.
+The stock is 70 bytes in the settings file `/minimedinv`, together with the time each place changed last (one UTC
+timestamp per place) and the last sensor session start. It is written a moment after each change.
 
 ## Limits
 

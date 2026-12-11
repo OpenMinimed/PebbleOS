@@ -11,8 +11,10 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <pbl/kernel/mutex.h>
+#include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/settings/settings.h>
 
@@ -140,26 +142,28 @@ void minimed_inv_set_active(uint8_t place, bool active) {
 
 void minimed_inv_set_count(uint8_t place, MinimedInvItem item, uint16_t count) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
-  minimed_inventory_set_count(&s_inv, place, item, count);
+  if (minimed_inventory_set_count(&s_inv, place, item, count)) {
+    minimed_inventory_touch(&s_inv, place, (uint32_t)pbl_realtime());
+  }
   pbl_mutex_unlock(&s_lock);
   prv_store();
 }
 
-static const char *const s_item_names[MINIMED_INV_ITEM_COUNT] = {
-  "Insulin", "Reservoirs", "Sets", "Sensors"
-};
-
 uint8_t minimed_inv_book(uint8_t place, uint8_t item_mask) {
-  char body[48] = "";
+  char body[64] = "";
   size_t used = 0;
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   const uint8_t short_mask = minimed_inventory_book(&s_inv, place, item_mask);
+  minimed_inventory_touch(&s_inv, place, (uint32_t)pbl_realtime());
   const uint8_t low = minimed_inventory_low_mask(&s_inv) & item_mask;
   for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
     if ((low & MINIMED_INV_BIT(item)) != 0 && used < sizeof(body)) {
-      used += (size_t)snprintf(body + used, sizeof(body) - used, "%s%s %u", used > 0 ? ", " : "",
-                               s_item_names[item],
-                               (unsigned)minimed_inventory_total(&s_inv, (MinimedInvItem)item));
+      char total[12];
+      minimed_inventory_format((MinimedInvItem)item,
+                               minimed_inventory_total(&s_inv, (MinimedInvItem)item), total,
+                               sizeof(total));
+      used += (size_t)snprintf(body + used, sizeof(body) - used, "%s%s %s", used > 0 ? ", " : "",
+                               minimed_inventory_item_name((MinimedInvItem)item), total);
     }
   }
   pbl_mutex_unlock(&s_lock);
@@ -168,6 +172,18 @@ uint8_t minimed_inv_book(uint8_t place, uint8_t item_mask) {
     minimed_alert_popup_push("Low stock", body, false);
   }
   return short_mask;
+}
+
+void minimed_inv_format_updated(const MinimedInventory *inv, uint8_t place, char *buf, size_t len) {
+  const time_t updated = (time_t)minimed_inventory_updated(inv, place);
+  if (updated == 0) {
+    snprintf(buf, len, "Never");
+    return;
+  }
+  struct tm t;
+  localtime_r(&updated, &t);
+  snprintf(buf, len, "%04d-%02d-%02d %02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+           t.tm_hour, t.tm_min);
 }
 
 void minimed_inv_skip(uint8_t item_mask) {

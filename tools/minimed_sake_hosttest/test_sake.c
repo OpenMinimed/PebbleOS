@@ -2135,30 +2135,30 @@ static void section_inventory(void) {
         minimed_inventory_only_place(&inv) == MINIMED_INV_NO_PLACE &&
             minimed_inventory_num_active(&inv) == 2);
 
-  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 2);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 20);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_RESERVOIR, 5);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 4);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_SENSOR, 1);
-  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 1);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 10);
   minimed_inventory_set_count(&inv, 1, MINIMED_INV_RESERVOIR, 3);
   minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 0);
   minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 2);
   minimed_inventory_set_count(&inv, 2, MINIMED_INV_SET, 9);
   check("a count is cut at the maximum",
         minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 5000) &&
-            minimed_inventory_count(&inv, 2, MINIMED_INV_SENSOR) == MINIMED_INV_COUNT_MAX);
+            minimed_inventory_count(&inv, 2, MINIMED_INV_SENSOR) == 999);
   minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 7);
   check("a place that is not there is refused for a count",
         !minimed_inventory_set_count(&inv, 5, MINIMED_INV_SET, 1) &&
             minimed_inventory_count(&inv, 5, MINIMED_INV_SET) == 0);
-  check("the total counts the places that are on", minimed_inventory_total(&inv, MINIMED_INV_INSULIN) == 3 &&
+  check("the total counts the places that are on", minimed_inventory_total(&inv, MINIMED_INV_INSULIN) == 30 &&
                                                        minimed_inventory_total(&inv, MINIMED_INV_SET) == 4 &&
                                                        minimed_inventory_total(&inv, MINIMED_INV_SENSOR) == 3);
   check("adjust does not go below zero", minimed_inventory_adjust(&inv, 1, MINIMED_INV_SET, -3) &&
                                              minimed_inventory_count(&inv, 1, MINIMED_INV_SET) == 0);
   check("adjust is cut at the maximum", minimed_inventory_adjust(&inv, 1, MINIMED_INV_SET, 5000) &&
                                             minimed_inventory_count(&inv, 1, MINIMED_INV_SET) ==
-                                                MINIMED_INV_COUNT_MAX);
+                                                999);
   minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 0);
 
   // A new reservoir: only place 0 holds all three items, and place 2 is off.
@@ -2169,7 +2169,7 @@ static void section_inventory(void) {
         minimed_inventory_pending_mask(&inv) == MINIMED_INV_EVENT_RESERVOIR);
   check("booking from a stocked place is not short",
         minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR) == 0);
-  check("insulin booked", minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 1);
+  check("insulin booked", minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 10);
   check("reservoir booked", minimed_inventory_count(&inv, 0, MINIMED_INV_RESERVOIR) == 4);
   check("set booked", minimed_inventory_count(&inv, 0, MINIMED_INV_SET) == 3);
   check("sensor not touched", minimed_inventory_count(&inv, 0, MINIMED_INV_SENSOR) == 1);
@@ -2178,7 +2178,7 @@ static void section_inventory(void) {
 
   // The last place wins while it holds everything, and an off place is never offered.
   minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 9);
-  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 4);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 40);
   check("the last place wins over more stock",
         minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == 0);
   minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 0);
@@ -2229,21 +2229,25 @@ static void section_inventory(void) {
   minimed_inventory_init(&inv);
   minimed_inventory_set_active(&inv, 0, true);
   minimed_inventory_set_active(&inv, 2, true);
-  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 3);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 35);
   minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 258);
   minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_touch(&inv, 2, 1796253185);
   inv.last_place[MINIMED_INV_SET] = 2;
   uint8_t blob[MINIMED_INV_BLOB_SIZE];
   const size_t size = minimed_inventory_serialize(&inv, blob, sizeof(blob));
-  check("stored size", size == MINIMED_INV_BLOB_SIZE && size == 2 + 8 + 24);
+  check("stored size", size == MINIMED_INV_BLOB_SIZE && size == 2 + 14 + 42 + 12);
   check("a small buffer is refused", minimed_inventory_serialize(&inv, blob, size - 1) == 0);
   MinimedInventory back;
   minimed_inventory_init(&back);
   check("load", minimed_inventory_deserialize(&back, blob, size));
   check("loaded places", back.active == 5 && minimed_inventory_is_active(&back, 2) &&
                              !minimed_inventory_is_active(&back, 1));
-  check("loaded counts", minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == 3 &&
+  check("loaded counts", minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == 35 &&
                              minimed_inventory_count(&back, 2, MINIMED_INV_SENSOR) == 258);
+  check("the time of the last change is one stored field",
+        minimed_inventory_updated(&back, 2) == 1796253185 && minimed_inventory_updated(&back, 0) == 0 &&
+            minimed_inventory_updated(&back, 7) == 0);
   check("loaded pending and last place",
         back.pending[MINIMED_INV_SENSOR] == 1 && back.last_place[MINIMED_INV_SET] == 2);
   uint8_t bad[MINIMED_INV_BLOB_SIZE];
@@ -2254,12 +2258,81 @@ static void section_inventory(void) {
   memcpy(bad, blob, size);
   bad[1] = 0xFF;                      // places that do not exist
   bad[2 + MINIMED_INV_SET] = 7;       // last place out of range
-  bad[10] = 0xFF;                     // count 0xFFFF
-  bad[11] = 0xFF;
+  bad[16] = 0xFF;                     // count 0xFFFF
+  bad[17] = 0xFF;
+  // The items counted by hand, and the decimals.
+  minimed_inventory_init(&inv);
+  minimed_inventory_set_active(&inv, 0, true);
+  check("an empty hand-counted item does not warn",
+        (minimed_inventory_low_mask(&inv) &
+         (MINIMED_INV_BIT(MINIMED_INV_PEN) | MINIMED_INV_BIT(MINIMED_INV_NEEDLE) |
+          MINIMED_INV_BIT(MINIMED_INV_SOLVENT))) == 0);
+  minimed_inventory_set_active(&inv, 2, true);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_NEEDLE, 50);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_NEEDLE, 20);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SOLVENT, 15);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SOLVENT, 12);
+  check("the hand-counted items add up over the places",
+        minimed_inventory_total(&inv, MINIMED_INV_NEEDLE) == 70 &&
+            minimed_inventory_total(&inv, MINIMED_INV_SOLVENT) == 27);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
+  check("no event uses a hand-counted item",
+        minimed_inventory_count(&inv, 0, MINIMED_INV_NEEDLE) == 50 &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_SOLVENT) == 15);
+
+  // Decimals: stored in tenths.
+  check("the items with a decimal are scaled by ten",
+        minimed_inventory_item_scale(MINIMED_INV_INSULIN) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_PEN) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_SOLVENT) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_SENSOR) == 1 &&
+            minimed_inventory_item_scale(MINIMED_INV_NEEDLE) == 1);
+  check("the maximum is 999 pieces or 999.9",
+        minimed_inventory_item_max(MINIMED_INV_SENSOR) == 999 &&
+            minimed_inventory_item_max(MINIMED_INV_SOLVENT) == 9999);
+  char text[12];
+  minimed_inventory_format(MINIMED_INV_INSULIN, 25, text, sizeof(text));
+  check("a decimal is written with one place", strcmp(text, "2.5") == 0);
+  minimed_inventory_format(MINIMED_INV_INSULIN, 3, text, sizeof(text));
+  check("a part under one is written with a zero", strcmp(text, "0.3") == 0);
+  minimed_inventory_format(MINIMED_INV_PEN, 100, text, sizeof(text));
+  check("a whole decimal item keeps its place", strcmp(text, "10.0") == 0);
+  minimed_inventory_format(MINIMED_INV_SENSOR, 25, text, sizeof(text));
+  check("an item without a decimal is written whole", strcmp(text, "25") == 0);
+  check("an item has a name", strcmp(minimed_inventory_item_name(MINIMED_INV_PEN), "Prefilled pens") == 0 &&
+                                  minimed_inventory_item_name(MINIMED_INV_ITEM_COUNT)[0] == '\0');
+  check("a count with a decimal is cut at 999.9",
+        minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 60000) &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 9999);
+
+  // A part of a vial: a reservoir takes one whole piece.
+  minimed_inventory_init(&inv);
+  minimed_inventory_set_active(&inv, 0, true);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 25);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_RESERVOIR, 5);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 5);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR);
+  check("a reservoir takes one whole insulin piece off 2.5",
+        minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 15);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  check("a part left short of the use is reported and emptied",
+        minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR) ==
+                MINIMED_INV_BIT(MINIMED_INV_INSULIN) &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 0);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 10);
+  check("a whole piece of insulin left is low", (minimed_inventory_low_mask(&inv) &
+                                                  MINIMED_INV_BIT(MINIMED_INV_INSULIN)) != 0);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 11);
+  check("1.1 pieces of insulin is not low", (minimed_inventory_low_mask(&inv) &
+                                              MINIMED_INV_BIT(MINIMED_INV_INSULIN)) == 0);
+
   check("a stored form that is wrong is repaired",
         minimed_inventory_deserialize(&back, bad, size) && back.active == 7 &&
             back.last_place[MINIMED_INV_SET] == MINIMED_INV_NO_PLACE &&
-            minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == MINIMED_INV_COUNT_MAX);
+            minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == 9999);
 }
 
 // --- Section 13: meal detector -------------------------------------------------------------------
