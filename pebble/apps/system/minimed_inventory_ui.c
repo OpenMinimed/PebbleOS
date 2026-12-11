@@ -8,6 +8,7 @@
 #include "applib/app_malloc.h"
 #include "applib/ui/ui.h"
 #include "minimed_inventory_service.h"
+#include "minimed_sake_app.h"
 #include "process_state/app_state/app_state.h"
 #include "shell/prefs.h"
 
@@ -23,11 +24,10 @@ typedef struct {
   MinimedInventory inv; //!< a copy, refreshed whenever a window shows or the stock changes
   uint8_t place;        //!< the place of the detail window, MINIMED_INV_NO_PLACE for the totals
   uint8_t edit_item;
+  uint8_t edit_stage; //!< 0: whole pieces, 1: tenths, for an item with a decimal
+  uint16_t edit_whole;
+  char label[32]; //!< the title of the count editor, which keeps a pointer to it
 } InventoryUi;
-
-static const char *const s_item_names[MINIMED_INV_ITEM_COUNT] = {
-  "Insulin", "Reservoirs", "Infusion sets", "Sensors"
-};
 
 static void prv_init_menu(MenuLayer *menu, Window *window, void *context,
                           const MenuLayerCallbacks *callbacks) {
@@ -68,12 +68,13 @@ void minimed_inventory_ui_summary(char *buf, size_t len) {
 
 static uint16_t prv_detail_num_rows(MenuLayer *menu, uint16_t section, void *context) {
   const InventoryUi *ui = context;
-  return ui->place == MINIMED_INV_NO_PLACE ? MINIMED_INV_ITEM_COUNT : 1 + MINIMED_INV_ITEM_COUNT;
+  // A place: the switch, its items, and the time of its last change.
+  return ui->place == MINIMED_INV_NO_PLACE ? MINIMED_INV_ITEM_COUNT : 2 + MINIMED_INV_ITEM_COUNT;
 }
 
 static void prv_detail_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const InventoryUi *ui = context;
-  char value[16];
+  char value[20];
   int row = index->row;
   if (ui->place != MINIMED_INV_NO_PLACE) {
     if (row == 0) {
@@ -81,20 +82,41 @@ static void prv_detail_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
                            minimed_inventory_is_active(&ui->inv, ui->place) ? "On" : "Off", NULL);
       return;
     }
+    if (row > MINIMED_INV_ITEM_COUNT) {
+      minimed_inv_format_updated(&ui->inv, ui->place, value, sizeof(value));
+      menu_cell_basic_draw(ctx, cell, "Last updated", value, NULL);
+      return;
+    }
     row--;
-    snprintf(value, sizeof(value), "%u",
-             (unsigned)minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)row));
+    minimed_inventory_format((MinimedInvItem)row,
+                             minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)row),
+                             value, sizeof(value));
   } else {
-    snprintf(value, sizeof(value), "%u",
-             (unsigned)minimed_inventory_total(&ui->inv, (MinimedInvItem)row));
+    minimed_inventory_format((MinimedInvItem)row,
+                             minimed_inventory_total(&ui->inv, (MinimedInvItem)row), value,
+                             sizeof(value));
   }
-  menu_cell_basic_draw(ctx, cell, s_item_names[row], value, NULL);
+  menu_cell_basic_draw(ctx, cell, minimed_inventory_item_name((MinimedInvItem)row), value, NULL);
 }
 
+// An item with a decimal is set in two steps on the same window: the whole pieces, then tenths.
 static void prv_count_selected(NumberWindow *number_window, void *context) {
   InventoryUi *ui = context;
-  minimed_inv_set_count(ui->place, (MinimedInvItem)ui->edit_item,
-                        (uint16_t)number_window_get_value(number_window));
+  const MinimedInvItem item = (MinimedInvItem)ui->edit_item;
+  const uint16_t scale = minimed_inventory_item_scale(item);
+  const uint16_t value = (uint16_t)number_window_get_value(number_window);
+  if (scale > 1 && ui->edit_stage == 0) {
+    ui->edit_stage = 1;
+    ui->edit_whole = value;
+    snprintf(ui->label, sizeof(ui->label), "%s, tenths", minimed_inventory_item_name(item));
+    number_window_set_label(number_window, ui->label);
+    number_window_set_max(number_window, scale - 1);
+    number_window_set_value(number_window,
+                            minimed_inventory_count(&ui->inv, ui->place, item) % scale);
+    return;
+  }
+  const uint16_t count = scale > 1 ? (uint16_t)(ui->edit_whole * scale + value) : value;
+  minimed_inv_set_count(ui->place, item, count);
   minimed_inv_get(&ui->inv);
   menu_layer_reload_data(&ui->detail_menu);
   app_window_stack_remove(&number_window->window, true /* animated */);
@@ -103,17 +125,21 @@ static void prv_count_selected(NumberWindow *number_window, void *context) {
 static void prv_edit_count(InventoryUi *ui, uint8_t item) {
   // The previous editor is off the window stack by now; the click handler that closed it is done.
   number_window_destroy(ui->number);
+  const uint16_t scale = minimed_inventory_item_scale((MinimedInvItem)item);
   ui->edit_item = item;
-  ui->number = number_window_create(s_item_names[item],
-                                    (NumberWindowCallbacks){.selected = prv_count_selected}, ui);
+  ui->edit_stage = 0;
+  snprintf(ui->label, sizeof(ui->label), scale > 1 ? "%s, whole" : "%s",
+           minimed_inventory_item_name((MinimedInvItem)item));
+  ui->number =
+      number_window_create(ui->label, (NumberWindowCallbacks){.selected = prv_count_selected}, ui);
   if (!ui->number) {
     return;
   }
   number_window_set_min(ui->number, 0);
-  number_window_set_max(ui->number, MINIMED_INV_COUNT_MAX);
+  number_window_set_max(ui->number, minimed_inventory_item_max((MinimedInvItem)item) / scale);
   number_window_set_step_size(ui->number, 1);
-  number_window_set_value(ui->number,
-                          minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)item));
+  number_window_set_value(
+      ui->number, minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)item) / scale);
   app_window_stack_push(&ui->number->window, true /* animated */);
 }
 
@@ -127,6 +153,9 @@ static void prv_detail_select(MenuLayer *menu, MenuIndex *index, void *context) 
     minimed_inv_get(&ui->inv);
     menu_layer_reload_data(menu);
     return;
+  }
+  if (index->row > MINIMED_INV_ITEM_COUNT) {
+    return; // the time of the last change is read only
   }
   prv_edit_count(ui, (uint8_t)(index->row - 1));
 }
@@ -176,10 +205,11 @@ static void prv_list_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
     menu_cell_basic_draw(ctx, cell, "Book pending", subtitle, NULL);
   } else if (index->row < first + MINIMED_INV_PLACES) {
     const uint8_t place = (uint8_t)(index->row - first);
-    menu_cell_basic_draw(ctx, cell, minimed_inventory_place_name(place),
-                         minimed_inventory_is_active(&ui->inv, place) ? "On" : "Off", NULL);
+    menu_cell_basic_draw(ctx, cell, minimed_inventory_place_name(place), NULL, NULL);
+    minimed_app_draw_chevron(ctx, cell);
   } else {
     menu_cell_basic_draw(ctx, cell, "Total stock", "All places that are on", NULL);
+    minimed_app_draw_chevron(ctx, cell);
   }
 }
 

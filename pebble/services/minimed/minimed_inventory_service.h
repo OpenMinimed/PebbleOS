@@ -6,6 +6,7 @@
 #include "minimed_inventory.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 //! The supply inventory of the firmware: the stock in RAM, its copy on flash, and the events that
@@ -27,6 +28,10 @@ void minimed_inv_sensor_session(uint32_t pump_start);
 
 //! A copy of the stock, for a menu.
 void minimed_inv_get(MinimedInventory *out);
+
+//! Write when a place was last changed, local date and time, "Never" if it was not. A copy from
+//! minimed_inv_get() goes in.
+void minimed_inv_format_updated(const MinimedInventory *inv, uint8_t place, char *buf, size_t len);
 
 //! Change the stock. Each stores to flash soon after.
 void minimed_inv_set_active(uint8_t place, bool active);

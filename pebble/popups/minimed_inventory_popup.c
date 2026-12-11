@@ -30,7 +30,8 @@ typedef struct {
 
 static bool s_open;
 
-static const char *const s_short_names[MINIMED_INV_ITEM_COUNT] = {"Ins", "Res", "Set", "Sen"};
+static const char *const s_short_names[MINIMED_INV_ITEM_COUNT] = {"Ins", "Res", "Set", "Sen",
+                                                                  "Pen", "Ndl", "Sol"};
 
 // The pending items that belong to one event: a reservoir change first, then a sensor.
 static uint8_t prv_event_mask(uint8_t pending) {
@@ -60,10 +61,12 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *inde
     size_t used = 0;
     for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
       if ((data->item_mask & MINIMED_INV_BIT(item)) != 0) {
-        used += (size_t)snprintf(
-            subtitle + used, sizeof(subtitle) - used, "%s%s %u", used > 0 ? " " : "",
-            s_short_names[item],
-            (unsigned)minimed_inventory_count(&data->inv, place, (MinimedInvItem)item));
+        char count[12];
+        minimed_inventory_format((MinimedInvItem)item,
+                                 minimed_inventory_count(&data->inv, place, (MinimedInvItem)item),
+                                 count, sizeof(count));
+        used += (size_t)snprintf(subtitle + used, sizeof(subtitle) - used, "%s%s %s",
+                                 used > 0 ? " " : "", s_short_names[item], count);
       }
     }
   } else if (index->row == data->num_places) {

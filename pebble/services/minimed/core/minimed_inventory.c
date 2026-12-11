@@ -3,21 +3,57 @@
 
 #include "minimed_inventory.h"
 
+#include <stdio.h>
 #include <string.h>
 
-#define BLOB_VERSION 1
+#define BLOB_VERSION 4
 #define BLOB_HEADER  (2 + 2 * MINIMED_INV_ITEM_COUNT)
 #define ACTIVE_ALL   ((1u << MINIMED_INV_PLACES) - 1u)
 
 static const char *const s_place_names[MINIMED_INV_PLACES] = {"Home", "Darling", "Stash"};
 
-// A new purchase is due when the total is at or below this.
-static const uint16_t s_low_level[MINIMED_INV_ITEM_COUNT] = {
-  [MINIMED_INV_INSULIN] = 1,
-  [MINIMED_INV_RESERVOIR] = 3,
-  [MINIMED_INV_SET] = 3,
-  [MINIMED_INV_SENSOR] = 1,
+typedef struct {
+  const char *name;
+  uint8_t scale;     // stored units in one piece
+  uint8_t low_level; // a new purchase is due at or below this many pieces, 0 for never
+} ItemInfo;
+
+static const ItemInfo s_items[MINIMED_INV_ITEM_COUNT] = {
+  [MINIMED_INV_INSULIN] = {"Insulin", 10, 1},    [MINIMED_INV_RESERVOIR] = {"Reservoirs", 1, 3},
+  [MINIMED_INV_SET] = {"Infusion sets", 1, 3},   [MINIMED_INV_SENSOR] = {"Sensors", 1, 1},
+  [MINIMED_INV_PEN] = {"Prefilled pens", 10, 0}, [MINIMED_INV_NEEDLE] = {"Needles", 1, 0},
+  [MINIMED_INV_SOLVENT] = {"Solvent", 10, 0},
 };
+
+void minimed_inventory_touch(MinimedInventory *inv, uint8_t place, uint32_t now) {
+  if (place < MINIMED_INV_PLACES) {
+    inv->updated[place] = now;
+  }
+}
+
+uint32_t minimed_inventory_updated(const MinimedInventory *inv, uint8_t place) {
+  return place < MINIMED_INV_PLACES ? inv->updated[place] : 0;
+}
+
+const char *minimed_inventory_item_name(MinimedInvItem item) {
+  return (unsigned)item < MINIMED_INV_ITEM_COUNT ? s_items[item].name : "";
+}
+
+uint16_t minimed_inventory_item_scale(MinimedInvItem item) {
+  return (unsigned)item < MINIMED_INV_ITEM_COUNT ? s_items[item].scale : 1;
+}
+
+uint16_t minimed_inventory_item_max(MinimedInvItem item) {
+  return (uint16_t)(1000u * minimed_inventory_item_scale(item) - 1u);
+}
+
+int minimed_inventory_format(MinimedInvItem item, uint16_t count, char *buf, size_t len) {
+  const unsigned scale = minimed_inventory_item_scale(item);
+  if (scale == 1) {
+    return snprintf(buf, len, "%u", (unsigned)count);
+  }
+  return snprintf(buf, len, "%u.%u", (unsigned)(count / scale), (unsigned)(count % scale));
+}
 
 void minimed_inventory_init(MinimedInventory *inv) {
   memset(inv, 0, sizeof(*inv));
@@ -74,7 +110,8 @@ bool minimed_inventory_set_count(MinimedInventory *inv, uint8_t place, MinimedIn
   if (place >= MINIMED_INV_PLACES || (unsigned)item >= MINIMED_INV_ITEM_COUNT) {
     return false;
   }
-  inv->count[place][item] = count > MINIMED_INV_COUNT_MAX ? MINIMED_INV_COUNT_MAX : count;
+  const uint16_t max = minimed_inventory_item_max(item);
+  inv->count[place][item] = count > max ? max : count;
   return true;
 }
 
@@ -86,8 +123,8 @@ bool minimed_inventory_adjust(MinimedInventory *inv, uint8_t place, MinimedInvIt
   long count = (long)inv->count[place][item] + delta;
   if (count < 0) {
     count = 0;
-  } else if (count > MINIMED_INV_COUNT_MAX) {
-    count = MINIMED_INV_COUNT_MAX;
+  } else if (count > minimed_inventory_item_max(item)) {
+    count = minimed_inventory_item_max(item);
   }
   inv->count[place][item] = (uint16_t)count;
   return true;
@@ -180,11 +217,13 @@ uint8_t minimed_inventory_book(MinimedInventory *inv, uint8_t place, uint8_t ite
       continue;
     }
     uint16_t *count = &inv->count[place][item];
-    if (*count < inv->pending[item]) {
+    const uint16_t used =
+        (uint16_t)(inv->pending[item] * minimed_inventory_item_scale((MinimedInvItem)item));
+    if (*count < used) {
       short_mask |= MINIMED_INV_BIT(item);
       *count = 0;
     } else {
-      *count = (uint16_t)(*count - inv->pending[item]);
+      *count = (uint16_t)(*count - used);
     }
     inv->pending[item] = 0;
     inv->last_place[item] = place;
@@ -205,8 +244,9 @@ uint8_t minimed_inventory_low_mask(const MinimedInventory *inv) {
   if (!minimed_inventory_configured(inv)) {
     return 0;
   }
-  for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
-    if (minimed_inventory_total(inv, (MinimedInvItem)item) <= s_low_level[item]) {
+  for (int item = 0; item < MINIMED_INV_EVENT_ITEMS; item++) {
+    if (minimed_inventory_total(inv, (MinimedInvItem)item) <=
+        s_items[item].low_level * s_items[item].scale) {
       mask |= MINIMED_INV_BIT(item);
     }
   }
@@ -230,6 +270,11 @@ size_t minimed_inventory_serialize(const MinimedInventory *inv, uint8_t *buf, si
       *p++ = (uint8_t)(inv->count[place][item] >> 8);
     }
   }
+  for (int place = 0; place < MINIMED_INV_PLACES; place++) {
+    for (int shift = 0; shift < 32; shift += 8) {
+      *p++ = (uint8_t)(inv->updated[place] >> shift);
+    }
+  }
   return MINIMED_INV_BLOB_SIZE;
 }
 
@@ -249,9 +294,15 @@ bool minimed_inventory_deserialize(MinimedInventory *inv, const uint8_t *buf, si
   for (int place = 0; place < MINIMED_INV_PLACES; place++) {
     for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
       const uint16_t count = (uint16_t)(p[0] | (p[1] << 8));
-      loaded.count[place][item] = count > MINIMED_INV_COUNT_MAX ? MINIMED_INV_COUNT_MAX : count;
+      const uint16_t max = minimed_inventory_item_max((MinimedInvItem)item);
+      loaded.count[place][item] = count > max ? max : count;
       p += 2;
     }
+  }
+  for (int place = 0; place < MINIMED_INV_PLACES; place++) {
+    loaded.updated[place] =
+        (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    p += 4;
   }
   *inv = loaded;
   return true;
