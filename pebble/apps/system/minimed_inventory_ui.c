@@ -108,8 +108,9 @@ static void prv_count_selected(NumberWindow *number_window, void *context) {
   app_window_stack_remove(&number_window->window, true /* animated */);
 }
 
-// A count with a decimal: one window, built like the number window. Up and down change the whole
-// pieces, Select the tenths, and Back stores the value and leaves.
+// A count with a decimal: one window, built like the number window, with two fields. Up and Down
+// change the field in focus. OK moves from the whole pieces to the tenths, and accepts on the
+// tenths. Back goes from the tenths to the whole pieces, and leaves without a change from there.
 typedef struct {
   Window window; //!< first, so the update proc can find the editor from its layer
   ActionBarLayer action_bar;
@@ -119,12 +120,15 @@ typedef struct {
   uint16_t max;
   uint8_t item;
   uint8_t place;
+  bool tenths; //!< the tenths are in focus, else the whole pieces
+  bool accepted;
 } DecimalEdit;
 
 static void prv_decimal_update_proc(Layer *layer, GContext *ctx) {
   static_assert(offsetof(Window, layer) == 0, "");
   static_assert(offsetof(DecimalEdit, window) == 0, "");
   const DecimalEdit *edit = (const DecimalEdit *)layer;
+  const uint16_t scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
 
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, &layer->bounds);
@@ -139,26 +143,59 @@ static void prv_decimal_update_proc(Layer *layer, GContext *ctx) {
                      fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), frame,
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-  char text[12];
-  minimed_inventory_format((MinimedInvItem)edit->item, edit->value, text, sizeof(text));
-  frame.origin.y += 40;
-  frame.size.h = 40;
-  graphics_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), frame,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  // The two fields side by side, the one in focus inverted.
+  char whole[12];
+  char tenth[8];
+  snprintf(whole, sizeof(whole), "%u", (unsigned)(edit->value / scale));
+  snprintf(tenth, sizeof(tenth), ".%u", (unsigned)(edit->value % scale));
+  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  const GRect measure = GRect(0, 0, 100, 40);
+  const GSize whole_size = app_graphics_text_layout_get_content_size(
+      whole, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  const GSize tenth_size = app_graphics_text_layout_get_content_size(
+      tenth, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  const int16_t pad = 4;
+  const int16_t total = whole_size.w + tenth_size.w + 4 * pad;
+  GRect whole_box = GRect(frame.origin.x + (frame.size.w - total) / 2, frame.origin.y + 38,
+                          whole_size.w + 2 * pad, 36);
+  GRect tenth_box =
+      GRect(whole_box.origin.x + whole_box.size.w, whole_box.origin.y, tenth_size.w + 2 * pad, 36);
+  const GRect *focus = edit->tenths ? &tenth_box : &whole_box;
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, focus);
+  for (int i = 0; i < 2; i++) {
+    const GRect *box = i == 0 ? &whole_box : &tenth_box;
+    graphics_context_set_text_color(ctx, box == focus ? GColorWhite : GColorBlack);
+    GRect text_box = *box;
+    text_box.origin.x += pad;
+    text_box.size.w -= pad;
+    graphics_draw_text(ctx, i == 0 ? whole : tenth, font, text_box,
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
 
-  frame.origin.y += 44;
+  graphics_context_set_text_color(ctx, GColorBlack);
+  frame.origin.y = whole_box.origin.y + 44;
   frame.size.h = 36;
-  graphics_draw_text(ctx, "OK: +0.1\nBack: save", fonts_get_system_font(FONT_KEY_GOTHIC_14), frame,
+  graphics_draw_text(ctx, edit->tenths ? "OK: save\nBack: whole" : "OK: tenths\nBack: cancel",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14), frame,
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-static void prv_decimal_step(DecimalEdit *edit, int whole_delta) {
-  const uint16_t scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
-  const int value = (int)edit->value + whole_delta * scale;
-  if (value >= 0 && value <= edit->max) {
-    edit->value = (uint16_t)value;
-    layer_mark_dirty(&edit->window.layer);
+static void prv_decimal_step(DecimalEdit *edit, int delta) {
+  const int scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
+  int whole = edit->value / scale;
+  int tenth = edit->value % scale;
+  if (edit->tenths) {
+    tenth += delta;
+  } else {
+    whole += delta;
   }
+  const int value = whole * scale + tenth;
+  if (whole < 0 || tenth < 0 || tenth >= scale || value > edit->max) {
+    return;
+  }
+  edit->value = (uint16_t)value;
+  layer_mark_dirty(&edit->window.layer);
 }
 
 static void prv_decimal_up(ClickRecognizerRef recognizer, void *context) {
@@ -169,22 +206,32 @@ static void prv_decimal_down(ClickRecognizerRef recognizer, void *context) {
   prv_decimal_step(context, -1);
 }
 
-// Tenths go round: after .9 comes .0 of the same whole.
 static void prv_decimal_select(ClickRecognizerRef recognizer, void *context) {
   DecimalEdit *edit = context;
-  const uint16_t scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
-  const uint16_t whole = edit->value / scale * scale;
-  const uint16_t value = (uint16_t)(whole + (edit->value % scale + 1) % scale);
-  if (value <= edit->max) {
-    edit->value = value;
+  if (!edit->tenths) {
+    edit->tenths = true;
     layer_mark_dirty(&edit->window.layer);
+    return;
   }
+  edit->accepted = true;
+  app_window_stack_pop(true /* animated */);
+}
+
+static void prv_decimal_back(ClickRecognizerRef recognizer, void *context) {
+  DecimalEdit *edit = context;
+  if (edit->tenths) {
+    edit->tenths = false;
+    layer_mark_dirty(&edit->window.layer);
+    return;
+  }
+  app_window_stack_pop(true /* animated */);
 }
 
 static void prv_decimal_clicks(void *context) {
   window_single_repeating_click_subscribe(BUTTON_ID_UP, 80, prv_decimal_up);
   window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 80, prv_decimal_down);
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_decimal_select);
+  window_single_click_subscribe(BUTTON_ID_BACK, prv_decimal_back);
 }
 
 static void prv_decimal_load(Window *window) {
@@ -193,13 +240,14 @@ static void prv_decimal_load(Window *window) {
   action_bar_layer_set_context(&edit->action_bar, edit);
   action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_UP, &s_bar_icon_up_bitmap);
   action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_DOWN, &s_bar_icon_down_bitmap);
+  action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_SELECT, &s_bar_icon_check_bitmap);
   action_bar_layer_add_to_window(&edit->action_bar, &edit->window);
   action_bar_layer_set_click_config_provider(&edit->action_bar, prv_decimal_clicks);
 }
 
 static void prv_decimal_unload(Window *window) {
   DecimalEdit *edit = window_get_user_data(window);
-  if (edit->value != edit->start) {
+  if (edit->accepted && edit->value != edit->start) {
     minimed_inv_set_count(edit->place, (MinimedInvItem)edit->item, edit->value);
     minimed_inv_get(&edit->ui->inv);
     menu_layer_reload_data(&edit->ui->detail_menu);
