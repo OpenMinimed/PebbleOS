@@ -15,6 +15,7 @@
 #define MINIMED_ALERT_OTHER           0x02 //!< every other pump alert (reservoir, battery, ...)
 #define MINIMED_ALERT_HYPO_MODEL      0x04 //!< the hypo model's own alert when it reaches TREAT
 #define MINIMED_ALERT_HYPO_DND_BYPASS 0x08 //!< let that alert ring through Quiet Time
+#define MINIMED_ALERT_MEAL            0x10 //!< the meal detector's alert (off by default)
 
 //! Features that can be switched off at runtime (the feature mask). All default on.
 #define MINIMED_FEATURE_HYPO            0x01 //!< run the hypo (treat-or-wait) model at all
@@ -23,6 +24,7 @@
 //                                      0x08 was the sensor status line, now gone: keep the bit free
 #define MINIMED_FEATURE_TANK_ALERT      0x10 //!< alerts before the tank runs out
 #define MINIMED_FEATURE_SENSOR_ALERT    0x20 //!< alerts before the sensor expires
+#define MINIMED_FEATURE_MEAL            0x40 //!< run the meal detector
 
 //! Load the persisted values, if any, at boot. Call once, before the first annunciation can
 //! possibly arrive (minimed_sake_read_init is fine).
@@ -34,6 +36,9 @@ bool minimed_settings_alert_enabled(bool is_low);
 
 //! Should the hypo model's own "Low predicted" alert pop up (MINIMED_ALERT_HYPO_MODEL)?
 bool minimed_settings_hypo_alert_enabled(void);
+
+//! Should the meal detector's alert pop up (MINIMED_ALERT_MEAL)?
+bool minimed_settings_meal_alert_enabled(void);
 
 //! Should that alert ring through Quiet Time/Do Not Disturb instead of being hidden with
 //! everything else (MINIMED_ALERT_HYPO_DND_BYPASS)? Meaningless if the alert itself is off.
@@ -57,6 +62,13 @@ void minimed_settings_set_features(uint8_t mask);
 uint8_t minimed_settings_get_hypo_treat_pct(void);
 //! Persists only when the value changes. A value above 100 is ignored; 0 treats on every score.
 void minimed_settings_set_hypo_treat_pct(uint8_t pct);
+
+//! The meal detector's alert level, in percent of its score (see minimed_meal_percent). Default
+//! MINIMED_MEAL_ALERT_DEFAULT, about one alert a day. Persists only when the value changes; a
+//! value above 100 is ignored.
+#define MINIMED_MEAL_ALERT_DEFAULT 21
+uint8_t minimed_settings_get_meal_alert_pct(void);
+void minimed_settings_set_meal_alert_pct(uint8_t pct);
 
 //! The unit of every glucose number the watch writes as text (the BG string, the hypo alert, the
 //! stats): false is mmol/L, the default, true is mg/dL. Persists only when the value changes.

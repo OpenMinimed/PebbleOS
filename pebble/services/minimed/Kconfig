@@ -7,7 +7,7 @@ config MINIMED_PREDICTOR
     default y
     help
       Forecast glucose 30 minutes ahead from the pump's readings, insulin and meals, and send it
-      to the watchface. Total IOB does not depend on it.
+      to the watchface. Total IOB does not depend on it. About 6 KB of flash and 3.6 KB of RAM.
 
 config MINIMED_HYPO
     bool "MiniMed hypo (treat-or-wait) model"
@@ -15,8 +15,18 @@ config MINIMED_HYPO
     default y
     help
       Score a falling low on whether to treat it, show the result on the watchface and pop up an
-      alert past the treat threshold. Reads the forecast's 4-hour window. About 20 KB of flash,
+      alert past the treat threshold. Reads the forecast's 4-hour window. About 7 KB of flash,
       most of it model weights.
+
+config MINIMED_MEAL
+    bool "MiniMed meal detector"
+    depends on MINIMED_PREDICTOR
+    default y
+    help
+      Score the glucose trace for the start of a meal nobody has bolused for, and pop up an alert
+      when the score passes its threshold. Reads the forecast's 4-hour window. About 3 KB of
+      flash, most of it the model's weights. The alert is off until it is switched on in the
+      MiniMed app's menu.
 
 config MINIMED_EXPORT
     bool "MiniMed history export"
@@ -25,4 +35,13 @@ config MINIMED_EXPORT
     help
       Read the pump's event log after the newest sequence number a history server holds, and send
       the raw records to a watchface that announces CAP_HISTORY_EXPORT, which forwards them. The
-      pump is the buffer, so the watch stores nothing. About 1 KB of flash and 0.3 KB of RAM.
+      pump is the buffer, so the watch stores nothing. About 2 KB of flash and 0.7 KB of RAM.
+
+config MINIMED_INVENTORY
+    bool "MiniMed supply inventory"
+    depends on MINIMED_SAKE
+    default y
+    help
+      Keep the stock of insulin, reservoirs, infusion sets and sensors per place (home, darling,
+      stash). When the pump shows a new reservoir or a new sensor, ask which place to take the
+      supplies from, and warn when the stock runs low. The count is a plain number of pieces.

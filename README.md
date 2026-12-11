@@ -36,6 +36,21 @@ pump setting.
   graph with the forecast, meal marks and insulin on board, and forwards the history export. The
   original watchface is [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface).
 
+Each feature has a page in [`minimed-docs/`](minimed-docs/README.md), with its build flag, its
+runtime switch and its flash and RAM cost:
+[pump link](minimed-docs/pump-link.md),
+[live data](minimed-docs/live-data.md),
+[forecast](minimed-docs/forecast.md),
+[hypo model](minimed-docs/hypo-model.md),
+[pump alerts](minimed-docs/pump-alerts.md),
+[reminders](minimed-docs/reminders.md),
+[statistics](minimed-docs/stats.md),
+[history export](minimed-docs/history-export.md),
+[MiniMed app](minimed-docs/minimed-app.md),
+[Pebble 2 Duo build](minimed-docs/asterix-build.md) and
+[emulator](minimed-docs/emulator.md).
+The [index](minimed-docs/README.md#build-flags) lists every build flag.
+
 Start with `AGENTS.md` (the fork handbook: build, flash, emulator and conventions), then the fork
 notes under `.agents/`: `PROGRESS.md` (architecture/status), `TESTING.md` (build + flash loop),
 `VERSIONS.md` (build/version history), `BATTERY.md`, `CONNECTIVITY.md`, and `WATCHFACE.md`.

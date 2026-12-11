@@ -13,6 +13,7 @@
 #include <pbl/services/time.h>
 #include <pbl/settings/settings.h>
 #include "minimed_hypo_check.h"
+#include "minimed_meal_check.h"
 #include "minimed_predict.h"
 #include "minimed_sake_sender.h"
 #include "minimed_settings.h"
@@ -36,7 +37,7 @@ static bool s_pred_ready;
 // pairing file has a 256-byte budget), written every PRED_SAVE_EVERY scored forecasts (one every
 // 5 minutes while the readings flow) so a day costs about 24 writes, and at once on a reset.
 #define PRED_FILE       "/minimedpred"
-#define PRED_FILE_SIZE  64
+#define PRED_FILE_SIZE  128 // twice the record: an overwrite holds the old and the new one
 #define PRED_SAVE_EVERY 12
 static const char s_score_key[] = "score";
 
@@ -158,6 +159,7 @@ static void prv_predict_and_send(int32_t mgdl, const char *bg_str) {
     prv_publish_first_due();
     minimed_sake_sender_send_prediction(true, pred);
     minimed_hypo_check(minimed_predict_last_window(), bg_str);
+    minimed_meal_check(minimed_predict_last_window(), p.bg_cells, bg_str);
   } else {
     minimed_sake_sender_send_prediction(false, 0);
   }

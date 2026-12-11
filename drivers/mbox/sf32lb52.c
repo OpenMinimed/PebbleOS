@@ -78,12 +78,21 @@ static bool prv_last_tx_done(const struct pbl_mbox_controller *ctrl, uint8_t idx
   return (pbl_readl(prv_mbox(ctrl)->base + SF32LB52_MAILBOX_C1ISR_OFFSET) & PBL_BIT(idx)) == 0U;
 }
 
+static void prv_clear_tx(const struct pbl_mbox_controller *ctrl, uint8_t idx) {
+  const struct pbl_mbox_sf32lb52 *mbox = prv_mbox(ctrl);
+
+  if (!prv_is_rx(mbox)) {
+    pbl_writel(PBL_BIT(idx), mbox->base + SF32LB52_MAILBOX_C1ICR_OFFSET);
+  }
+}
+
 const struct pbl_mbox_controller_ops pbl_mbox_sf32lb52_ops = {
   .xlate = prv_xlate,
   .startup = prv_startup,
   .shutdown = prv_shutdown,
   .send_data = prv_send_data,
   .last_tx_done = prv_last_tx_done,
+  .clear_tx = prv_clear_tx,
 };
 
 int pbl_mbox_sf32lb52_init(const struct pbl_device *dev) {

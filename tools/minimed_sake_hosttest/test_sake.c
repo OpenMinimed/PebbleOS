@@ -12,7 +12,9 @@
 #include "minimed_history.h"
 #include "minimed_hypo.h"
 #include "minimed_idd_flags.h"
+#include "minimed_inventory.h"
 #include "minimed_iob.h"
+#include "minimed_meal.h"
 #include "minimed_predict.h"
 #include "minimed_predict_model.h"
 #include "minimed_sake_aes.h"
@@ -744,7 +746,11 @@ static void section_set_reminder(void) {
   check("reservoir decline does not reset set date",
         !minimed_set_reminder_observe_reservoir(&state, 199000, monday_evening + 60) &&
             state.set_started_at == 0);
-  check("reservoir increase over 1 IU marks a new set",
+  check("reservoir increase of 10 IU or less is not a change",
+        !minimed_set_reminder_observe_reservoir(&state, 209000, monday_evening + 90) &&
+            !minimed_set_reminder_observe_reservoir(&state, 219000, monday_evening + 100) &&
+            state.set_started_at == 0);
+  check("reservoir increase over 10 IU marks a new set",
         minimed_set_reminder_observe_reservoir(&state, 250000, monday_evening + 120) &&
             state.set_started_at == monday_evening + 120);
 
@@ -2106,6 +2112,315 @@ static void section_hypo(void) {
         !minimed_hypo_falling_fast(&fast_fall_high));
 }
 
+static void section_inventory(void) {
+  printf("\n== inventory ==\n");
+  MinimedInventory inv;
+  minimed_inventory_init(&inv);
+  check("a new inventory is not configured", !minimed_inventory_configured(&inv));
+  check("it has no low items", minimed_inventory_low_mask(&inv) == 0);
+  check("there is nothing to suggest",
+        minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == MINIMED_INV_NO_PLACE);
+  check("fixed place names", strcmp(minimed_inventory_place_name(0), "Home") == 0 &&
+                                 strcmp(minimed_inventory_place_name(1), "Darling") == 0 &&
+                                 strcmp(minimed_inventory_place_name(2), "Stash") == 0 &&
+                                 minimed_inventory_place_name(3)[0] == '\0');
+
+  check("switch a place on", minimed_inventory_set_active(&inv, 0, true));
+  check("one place on is the only place", minimed_inventory_only_place(&inv) == 0 &&
+                                              minimed_inventory_configured(&inv) &&
+                                              minimed_inventory_num_active(&inv) == 1);
+  check("a place that is not there is refused", !minimed_inventory_set_active(&inv, 3, true));
+  minimed_inventory_set_active(&inv, 1, true);
+  check("two places on have no only place",
+        minimed_inventory_only_place(&inv) == MINIMED_INV_NO_PLACE &&
+            minimed_inventory_num_active(&inv) == 2);
+
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 20);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_RESERVOIR, 5);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 4);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SENSOR, 1);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 10);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_RESERVOIR, 3);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 0);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 2);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SET, 9);
+  check("a count is cut at the maximum",
+        minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 5000) &&
+            minimed_inventory_count(&inv, 2, MINIMED_INV_SENSOR) == 999);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 7);
+  check("a place that is not there is refused for a count",
+        !minimed_inventory_set_count(&inv, 5, MINIMED_INV_SET, 1) &&
+            minimed_inventory_count(&inv, 5, MINIMED_INV_SET) == 0);
+  check("the total counts the places that are on", minimed_inventory_total(&inv, MINIMED_INV_INSULIN) == 30 &&
+                                                       minimed_inventory_total(&inv, MINIMED_INV_SET) == 4 &&
+                                                       minimed_inventory_total(&inv, MINIMED_INV_SENSOR) == 3);
+  check("adjust does not go below zero", minimed_inventory_adjust(&inv, 1, MINIMED_INV_SET, -3) &&
+                                             minimed_inventory_count(&inv, 1, MINIMED_INV_SET) == 0);
+  check("adjust is cut at the maximum", minimed_inventory_adjust(&inv, 1, MINIMED_INV_SET, 5000) &&
+                                            minimed_inventory_count(&inv, 1, MINIMED_INV_SET) ==
+                                                999);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 0);
+
+  // A new reservoir: only place 0 holds all three items, and place 2 is off.
+  check("suggest the one place that holds everything",
+        minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == 0);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  check("the reservoir items are pending",
+        minimed_inventory_pending_mask(&inv) == MINIMED_INV_EVENT_RESERVOIR);
+  check("booking from a stocked place is not short",
+        minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR) == 0);
+  check("insulin booked", minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 10);
+  check("reservoir booked", minimed_inventory_count(&inv, 0, MINIMED_INV_RESERVOIR) == 4);
+  check("set booked", minimed_inventory_count(&inv, 0, MINIMED_INV_SET) == 3);
+  check("sensor not touched", minimed_inventory_count(&inv, 0, MINIMED_INV_SENSOR) == 1);
+  check("nothing is pending after booking", minimed_inventory_pending_mask(&inv) == 0);
+  check("the place is remembered", inv.last_place[MINIMED_INV_RESERVOIR] == 0);
+
+  // The last place wins while it holds everything, and an off place is never offered.
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SET, 9);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_INSULIN, 40);
+  check("the last place wins over more stock",
+        minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == 0);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 0);
+  check("another place is offered when the last one is out",
+        minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == 1);
+  minimed_inventory_set_active(&inv, 1, false);
+  check("a place that is off is never offered",
+        minimed_inventory_suggest(&inv, MINIMED_INV_EVENT_RESERVOIR) == MINIMED_INV_NO_PLACE);
+  check("a place that is off keeps its counts",
+        minimed_inventory_count(&inv, 1, MINIMED_INV_SET) == 9);
+  minimed_inventory_set_active(&inv, 1, true);
+
+  // A booking from a place that is short.
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  check("a short place is reported",
+        minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR) == MINIMED_INV_BIT(MINIMED_INV_SET));
+  check("a short count stops at zero", minimed_inventory_count(&inv, 0, MINIMED_INV_SET) == 0);
+
+  // Two missed events are booked together, a skipped one books nothing.
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 3);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_SENSOR);
+  check("both sensor uses are booked", minimed_inventory_book(&inv, 1, MINIMED_INV_EVENT_SENSOR) == 0 &&
+                                           minimed_inventory_count(&inv, 1, MINIMED_INV_SENSOR) == 1);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_skip(&inv, MINIMED_INV_EVENT_SENSOR);
+  check("a skipped use books nothing", minimed_inventory_pending_mask(&inv) == 0 &&
+                                           minimed_inventory_count(&inv, 1, MINIMED_INV_SENSOR) == 1);
+  check("booking from a place that is not there does nothing",
+        minimed_inventory_book(&inv, 7, MINIMED_INV_EVENT_SENSOR) == 0);
+
+  // Low stock.
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SENSOR, 0);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 1);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 0);
+  check("one sensor left is low",
+        (minimed_inventory_low_mask(&inv) & MINIMED_INV_BIT(MINIMED_INV_SENSOR)) != 0);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 4);
+  check("four sensors are not low",
+        (minimed_inventory_low_mask(&inv) & MINIMED_INV_BIT(MINIMED_INV_SENSOR)) == 0);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 0);
+  minimed_inventory_set_count(&inv, 1, MINIMED_INV_SENSOR, 0);
+  minimed_inventory_set_active(&inv, 0, false);
+  minimed_inventory_set_active(&inv, 1, false);
+  check("with every place off nothing is low", minimed_inventory_low_mask(&inv) == 0);
+
+  // Storage.
+  minimed_inventory_init(&inv);
+  minimed_inventory_set_active(&inv, 0, true);
+  minimed_inventory_set_active(&inv, 2, true);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 35);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SENSOR, 258);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_touch(&inv, 2, 1796253185);
+  inv.last_place[MINIMED_INV_SET] = 2;
+  uint8_t blob[MINIMED_INV_BLOB_SIZE];
+  const size_t size = minimed_inventory_serialize(&inv, blob, sizeof(blob));
+  check("stored size", size == MINIMED_INV_BLOB_SIZE && size == 2 + 16 + 48 + 12);
+  check("a small buffer is refused", minimed_inventory_serialize(&inv, blob, size - 1) == 0);
+  MinimedInventory back;
+  minimed_inventory_init(&back);
+  check("load", minimed_inventory_deserialize(&back, blob, size));
+  check("loaded places", back.active == 5 && minimed_inventory_is_active(&back, 2) &&
+                             !minimed_inventory_is_active(&back, 1));
+  check("loaded counts", minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == 35 &&
+                             minimed_inventory_count(&back, 2, MINIMED_INV_SENSOR) == 258);
+  check("the time of the last change is one stored field",
+        minimed_inventory_updated(&back, 2) == 1796253185 && minimed_inventory_updated(&back, 0) == 0 &&
+            minimed_inventory_updated(&back, 7) == 0);
+  check("loaded pending and last place",
+        back.pending[MINIMED_INV_SENSOR] == 1 && back.last_place[MINIMED_INV_SET] == 2);
+  uint8_t bad[MINIMED_INV_BLOB_SIZE];
+  memcpy(bad, blob, size);
+  bad[0] = 9;
+  check("a wrong version is refused", !minimed_inventory_deserialize(&back, bad, size));
+  check("a cut blob is refused", !minimed_inventory_deserialize(&back, blob, size - 1));
+  memcpy(bad, blob, size);
+  bad[1] = 0xFF;                      // places that do not exist
+  bad[2 + MINIMED_INV_SET] = 7;       // last place out of range
+  bad[2 + 2 * MINIMED_INV_ITEM_COUNT] = 0xFF; // count 0xFFFF
+  bad[3 + 2 * MINIMED_INV_ITEM_COUNT] = 0xFF;
+  // The items counted by hand, and the decimals.
+  minimed_inventory_init(&inv);
+  minimed_inventory_set_active(&inv, 0, true);
+  check("an empty hand-counted item does not warn",
+        (minimed_inventory_low_mask(&inv) &
+         (MINIMED_INV_BIT(MINIMED_INV_PEN) | MINIMED_INV_BIT(MINIMED_INV_NEEDLE) |
+          MINIMED_INV_BIT(MINIMED_INV_SOLVENT) | MINIMED_INV_BIT(MINIMED_INV_TAPE))) == 0);
+  minimed_inventory_set_active(&inv, 2, true);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_NEEDLE, 50);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_NEEDLE, 20);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SOLVENT, 15);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_SOLVENT, 12);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_TAPE, 8);
+  minimed_inventory_set_count(&inv, 2, MINIMED_INV_TAPE, 4);
+  check("the hand-counted items add up over the places",
+        minimed_inventory_total(&inv, MINIMED_INV_NEEDLE) == 70 &&
+            minimed_inventory_total(&inv, MINIMED_INV_SOLVENT) == 27 &&
+            minimed_inventory_total(&inv, MINIMED_INV_TAPE) == 12);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
+  minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR | MINIMED_INV_EVENT_SENSOR);
+  check("no event uses a hand-counted item",
+        minimed_inventory_count(&inv, 0, MINIMED_INV_NEEDLE) == 50 &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_SOLVENT) == 15 &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_TAPE) == 8);
+
+  // Decimals: stored in tenths.
+  check("the items with a decimal are scaled by ten",
+        minimed_inventory_item_scale(MINIMED_INV_INSULIN) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_PEN) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_SOLVENT) == 10 &&
+            minimed_inventory_item_scale(MINIMED_INV_SENSOR) == 1 &&
+            minimed_inventory_item_scale(MINIMED_INV_NEEDLE) == 1 &&
+            minimed_inventory_item_scale(MINIMED_INV_TAPE) == 1);
+  check("the maximum is 999 pieces or 999.9",
+        minimed_inventory_item_max(MINIMED_INV_SENSOR) == 999 &&
+            minimed_inventory_item_max(MINIMED_INV_SOLVENT) == 9999);
+  char text[12];
+  minimed_inventory_format(MINIMED_INV_INSULIN, 25, text, sizeof(text));
+  check("a decimal is written with one place", strcmp(text, "2.5") == 0);
+  minimed_inventory_format(MINIMED_INV_INSULIN, 3, text, sizeof(text));
+  check("a part under one is written with a zero", strcmp(text, "0.3") == 0);
+  minimed_inventory_format(MINIMED_INV_PEN, 100, text, sizeof(text));
+  check("a whole decimal item keeps its place", strcmp(text, "10.0") == 0);
+  minimed_inventory_format(MINIMED_INV_SENSOR, 25, text, sizeof(text));
+  check("an item without a decimal is written whole", strcmp(text, "25") == 0);
+  check("an item has a name", strcmp(minimed_inventory_item_name(MINIMED_INV_PEN), "Prefilled pens") == 0 &&
+                                  minimed_inventory_item_name(MINIMED_INV_ITEM_COUNT)[0] == '\0');
+  check("a count with a decimal is cut at 999.9",
+        minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 60000) &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 9999);
+
+  // A part of a vial: a reservoir takes one whole piece.
+  minimed_inventory_init(&inv);
+  minimed_inventory_set_active(&inv, 0, true);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 25);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_RESERVOIR, 5);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_SET, 5);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR);
+  check("a reservoir takes one whole insulin piece off 2.5",
+        minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 15);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  minimed_inventory_add_pending(&inv, MINIMED_INV_EVENT_RESERVOIR);
+  check("a part left short of the use is reported and emptied",
+        minimed_inventory_book(&inv, 0, MINIMED_INV_EVENT_RESERVOIR) ==
+                MINIMED_INV_BIT(MINIMED_INV_INSULIN) &&
+            minimed_inventory_count(&inv, 0, MINIMED_INV_INSULIN) == 0);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 10);
+  check("a whole piece of insulin left is low", (minimed_inventory_low_mask(&inv) &
+                                                  MINIMED_INV_BIT(MINIMED_INV_INSULIN)) != 0);
+  minimed_inventory_set_count(&inv, 0, MINIMED_INV_INSULIN, 11);
+  check("1.1 pieces of insulin is not low", (minimed_inventory_low_mask(&inv) &
+                                              MINIMED_INV_BIT(MINIMED_INV_INSULIN)) == 0);
+
+  check("a stored form that is wrong is repaired",
+        minimed_inventory_deserialize(&back, bad, size) && back.active == 7 &&
+            back.last_place[MINIMED_INV_SET] == MINIMED_INV_NO_PLACE &&
+            minimed_inventory_count(&back, 0, MINIMED_INV_INSULIN) == 9999);
+}
+
+// --- Section 13: meal detector -------------------------------------------------------------------
+// The C port against the numpy model on recorded test-subject windows (meal_testvec.bin, written
+// by sugar_predictor/meal/export_meal_c.py), then the alert gate on hand-made windows.
+static void section_meal(void) {
+  printf("  Section 13: meal detector\n");
+  FILE *f = fopen("meal_testvec.bin", "rb");
+  if (!f) {
+    printf("    [skip] meal_testvec.bin not present: numpy vector check not run\n");
+  } else {
+    // Per record: bg and ins (48 floats each), then the time of day in radians and the logit.
+    uint32_t n = 0, hist = 0;
+    int got = fread(&n, 4, 1, f) == 1 && fread(&hist, 4, 1, f) == 1;
+    double worst = 0;
+    for (uint32_t r = 0; got && r < n; r++) {
+      MinimedPredictWindow in;
+      float ref[2];
+      memset(&in, 0, sizeof(in));
+      if (fread(in.bg, 4, MINIMED_PREDICT_WINDOW, f) != MINIMED_PREDICT_WINDOW ||
+          fread(in.ins, 4, MINIMED_PREDICT_WINDOW, f) != MINIMED_PREDICT_WINDOW ||
+          fread(ref, 4, 2, f) != 2) {
+        got = 0;
+        break;
+      }
+      in.tod_sin = sinf(ref[0]);
+      in.tod_cos = cosf(ref[0]);
+      const double d = fabs((double)minimed_meal_score(&in) - (double)ref[1]);
+      if (d > worst) {
+        worst = d;
+      }
+    }
+    fclose(f);
+    check("meal vectors read", got && hist == MINIMED_PREDICT_WINDOW && n > 0);
+    check("C meal logit matches numpy (worst < 0.01)", worst < 0.01);
+  }
+
+  check("score 0 is 50 percent", fabsf(minimed_meal_percent(0.0f) - 50.0f) < 1e-3f);
+  check("the default level 21 percent sits at logit -1.3",
+        minimed_meal_above_threshold(-1.3f, 21) && !minimed_meal_above_threshold(-1.4f, 21));
+  check("level 0 always alerts, level 100 never", minimed_meal_above_threshold(-9.0f, 0) &&
+        !minimed_meal_above_threshold(9.0f, 100));
+
+  MinimedPredictWindow w;
+  memset(&w, 0, sizeof(w));
+  for (int k = 0; k < MINIMED_PREDICT_WINDOW; k++) {
+    w.bg[k] = 120.0f;
+  }
+  check("a flat trace is open to an alert", minimed_meal_gate_open(&w));
+  w.ins[46] = 0.6f;
+  check("a bolus in the last 45 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.ins[46] = 0.4f;
+  check("a small basal cell does not", minimed_meal_gate_open(&w));
+  w.ins[46] = 0.0f;
+  w.ins[38] = 3.0f; // 50 minutes ago
+  check("a bolus 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.bg[43] = 65.0f;
+  check("a reading under 90 in the last 30 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 89.0f;
+  check("89 mg/dL (4.9 mmol/L) closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 90.0f;
+  check("90 mg/dL (5.0 mmol/L) does not", minimed_meal_gate_open(&w));
+  w.bg[43] = 120.0f;
+  w.bg[41] = 80.0f; // 30 minutes ago
+  check("a low 30 minutes ago closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[41] = 120.0f;
+  w.bg[40] = 80.0f; // 35 minutes ago
+  check("a low 35 minutes ago does not", minimed_meal_gate_open(&w));
+  w.bg[40] = 120.0f;
+  w.bg[30] = 65.0f;
+  check("a low older than that does not", minimed_meal_gate_open(&w));
+
+  // A steep rise scores above a flat trace.
+  MinimedPredictWindow flat = w, rise = w;
+  flat.bg[30] = 120.0f;
+  rise.bg[30] = 120.0f;
+  for (int k = 0; k < 6; k++) {
+    rise.bg[42 + k] = 120.0f + 14.0f * (float)k;
+  }
+  check("a rise scores higher than a flat trace",
+        minimed_meal_score(&rise) > minimed_meal_score(&flat));
+}
+
 int main(void) {
   printf("=== SAKE C port host verification ===\n\n");
   section_primitives();
@@ -2129,6 +2444,8 @@ int main(void) {
   section_predict_score();
   section_basal_iob();
   section_hypo();
+  section_inventory();
+  section_meal();
   printf("SUMMARY: %d passed, %d failed -> %s\n", g_pass, g_fail,
          g_fail == 0 ? "ALL CHECKS PASSED" : "FAILURES PRESENT");
   return g_fail == 0 ? 0 : 1;

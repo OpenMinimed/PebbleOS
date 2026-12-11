@@ -148,11 +148,11 @@ rsource "services/Kconfig"
 config MINIMED_SAKE
     bool "MiniMed SAKE pump link"
     help
-      Enable the MiniMed pump link: advertise as a Medtronic pump peripheral (SAKE service
-      0xfe82, name "Mobile PB"), host the SAKE Port GATT characteristic, and
-      log the pump connecting, bonding and starting its SAKE handshake. For
-      hardware bring-up only; hijacks BLE advertising, so the normal phone
-      link is unavailable while enabled. Off by default.
+      Enable the MiniMed fork: a direct, read-only Bluetooth LE link from the watch to a Medtronic
+      MiniMed 780G pump. The watch advertises the pump's SAKE service (0xfe82, name "Mobile PB"),
+      runs the SAKE handshake, reads the CGM and insulin delivery services as a GATT client, and
+      forwards the data to a companion watchface. The phone stays connected in Dual mode. Adds
+      about 49 KB of flash and 13 KB of RAM. Off by default. See minimed-docs/README.md.
 
 config MINIMED_AUTO_DUAL_SECS
     int "Seconds after boot until the watch enters DUAL mode by itself"
