@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define BLOB_VERSION 4
+#define BLOB_VERSION 5
 #define BLOB_HEADER  (2 + 2 * MINIMED_INV_ITEM_COUNT)
 #define ACTIVE_ALL   ((1u << MINIMED_INV_PLACES) - 1u)
 
@@ -22,7 +22,7 @@ static const ItemInfo s_items[MINIMED_INV_ITEM_COUNT] = {
   [MINIMED_INV_INSULIN] = {"Insulin", 10, 1},    [MINIMED_INV_RESERVOIR] = {"Reservoirs", 1, 3},
   [MINIMED_INV_SET] = {"Infusion sets", 1, 3},   [MINIMED_INV_SENSOR] = {"Sensors", 1, 1},
   [MINIMED_INV_PEN] = {"Prefilled pens", 10, 0}, [MINIMED_INV_NEEDLE] = {"Needles", 1, 0},
-  [MINIMED_INV_SOLVENT] = {"Solvent", 10, 0},
+  [MINIMED_INV_SOLVENT] = {"Solvent", 10, 0},    [MINIMED_INV_TAPE] = {"Tape", 1, 0},
 };
 
 void minimed_inventory_touch(MinimedInventory *inv, uint8_t place, uint32_t now) {
