@@ -33,6 +33,8 @@
 
 typedef struct {
   int32_t head; //!< absolute index (unix time / 300) of the newest cell touched; valid if have
+  int16_t phase; //!< seconds the readings sit from the 5-minute marks, -150..149; see add_bg
+  bool phase_set;
   bool have;
   float bg[MINIMED_PREDICT_CELLS]; //!< mg/dL
   bool bg_set[MINIMED_PREDICT_CELLS];
@@ -46,7 +48,9 @@ typedef struct {
 
 void minimed_predict_reset(MinimedPredictState *st);
 
-//! Record a CGM reading. A cell keeps its last reading.
+//! Record a CGM reading. A cell keeps its last reading. The first reading fixes the grid: its
+//! time lands in the middle of its cell, so a sensor that samples near a 5-minute mark (the
+//! timestamps jitter by seconds) cannot put two readings in one cell and leave another empty.
 void minimed_predict_add_bg(MinimedPredictState *st, uint32_t ts, int32_t mgdl);
 //! Insulin delivered at `ts` (a bolus, or one auto-basal microbolus), units.
 void minimed_predict_add_insulin(MinimedPredictState *st, uint32_t ts, float units);
