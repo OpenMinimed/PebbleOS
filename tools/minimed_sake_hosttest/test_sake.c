@@ -2255,6 +2255,30 @@ static void section_inventory(void) {
   bad[0] = 9;
   check("a wrong version is refused", !minimed_inventory_deserialize(&back, bad, size));
   check("a cut blob is refused", !minimed_inventory_deserialize(&back, blob, size - 1));
+  {
+    // A v4 blob, from before Tape: seven items, so every table is one entry narrower.
+    enum { OLD = MINIMED_INV_ITEM_COUNT - 1 };
+    uint8_t old[2 + 2 * OLD + 2 * MINIMED_INV_PLACES * OLD + 4 * MINIMED_INV_PLACES] = {0};
+    old[0] = 4;
+    old[1] = 5;
+    for (int item = 0; item < OLD; item++) {
+      old[2 + item] = MINIMED_INV_NO_PLACE;
+    }
+    old[2 + MINIMED_INV_SET] = 2;
+    old[2 + OLD + MINIMED_INV_SENSOR] = 1;
+    const size_t cnt = 2 + 2 * OLD + 2 * OLD * 2 + 2 * MINIMED_INV_NEEDLE; // place 2, needle
+    old[cnt] = 20;
+    MinimedInventory mig;
+    minimed_inventory_init(&mig);
+    check("a v4 blob loads", minimed_inventory_deserialize(&mig, old, sizeof(old)));
+    check("a v4 blob keeps its counts and places",
+          minimed_inventory_count(&mig, 2, MINIMED_INV_NEEDLE) == 20 && mig.active == 5 &&
+              mig.last_place[MINIMED_INV_SET] == 2 && mig.pending[MINIMED_INV_SENSOR] == 1);
+    check("a v4 blob has no tape", minimed_inventory_count(&mig, 2, MINIMED_INV_TAPE) == 0 &&
+                                       mig.last_place[MINIMED_INV_TAPE] == MINIMED_INV_NO_PLACE);
+    check("a cut v4 blob is refused",
+          !minimed_inventory_deserialize(&mig, old, sizeof(old) - 1));
+  }
   memcpy(bad, blob, size);
   bad[1] = 0xFF;                      // places that do not exist
   bad[2 + MINIMED_INV_SET] = 7;       // last place out of range
