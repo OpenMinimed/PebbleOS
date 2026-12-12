@@ -15,8 +15,9 @@ The model runs on the forecast's 4-hour window of glucose and insulin. It produc
 percent. When the score reaches the treat threshold, the watchface shows the TREAT band, and the
 watch pops up a notification.
 
-- The default threshold is 32%, the validated cut-off of the model. The menu accepts any whole
-  percent from 0 to 100. A value of 0 treats on every score.
+- The default threshold is 32%, the validated cut-off of the model. Each select in the menu steps
+  to the next of four levels: 50, 40, 32 and 20%. A lower level catches more lows and alerts more
+  often without need.
 - A low is a glucose below 70 mg/dL (3.9 mmol/L).
 - The alert can ring through Quiet Time. It is on by default, because a predicted low should wake
   the wearer like a real pump alarm.
