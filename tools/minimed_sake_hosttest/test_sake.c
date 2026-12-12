@@ -1778,6 +1778,21 @@ static void section_predict(void) {
   check("a stale newest reading gives no prediction",
         !minimed_predict_run(&st, now + 20 * 60, tz, &p));
 
+  // A sensor that samples on the middle of the 5-minute marks: the timestamps jitter around
+  // 150 s past the mark, and no reading may share a cell with another.
+  {
+    MinimedPredictState mid;
+    minimed_predict_reset(&mid);
+    static const int jitter[] = {0, -1, 1, -2, 0, 2, -1, 1, 0, -3, 3, -1};
+    const uint32_t base = now + 150;
+    for (int i = 47; i >= 0; i--) {
+      minimed_predict_add_bg(&mid, (uint32_t)((int32_t)(base - (uint32_t)i * 300) + jitter[i % 12]),
+                             120);
+    }
+    check("readings on the middle of the marks fill every cell",
+          minimed_predict_run(&mid, base, tz, &p) && p.bg_cells == 48);
+  }
+
   // Shape checks only: the model is mean-reverting, so a rise does not simply continue. A steep
   // fall must forecast lower than a rise.
   MinimedPrediction rising, falling;
