@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define BLOB_VERSION 5
+#define BLOB_VERSION_NO_TAPE 4
 #define BLOB_HEADER  (2 + 2 * MINIMED_INV_ITEM_COUNT)
 #define ACTIVE_ALL   ((1u << MINIMED_INV_PLACES) - 1u)
 
@@ -279,20 +280,24 @@ size_t minimed_inventory_serialize(const MinimedInventory *inv, uint8_t *buf, si
 }
 
 bool minimed_inventory_deserialize(MinimedInventory *inv, const uint8_t *buf, size_t len) {
-  if (len < MINIMED_INV_BLOB_SIZE || buf[0] != BLOB_VERSION) {
+  // v4 had the same layout with one item less: Tape came last, so it loads with a zero count.
+  const int items = len >= 1 && buf[0] == BLOB_VERSION_NO_TAPE ? MINIMED_INV_ITEM_COUNT - 1
+                                                              : MINIMED_INV_ITEM_COUNT;
+  const size_t size = 2 + 2 * items + 2 * MINIMED_INV_PLACES * items + 4 * MINIMED_INV_PLACES;
+  if (len < size || (buf[0] != BLOB_VERSION && buf[0] != BLOB_VERSION_NO_TAPE)) {
     return false;
   }
   MinimedInventory loaded;
   minimed_inventory_init(&loaded);
   loaded.active = buf[1] & ACTIVE_ALL;
   const uint8_t *p = buf + 2;
-  for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
+  for (int item = 0; item < items; item++) {
     loaded.last_place[item] = p[item] < MINIMED_INV_PLACES ? p[item] : MINIMED_INV_NO_PLACE;
-    loaded.pending[item] = p[MINIMED_INV_ITEM_COUNT + item];
+    loaded.pending[item] = p[items + item];
   }
-  p += 2 * MINIMED_INV_ITEM_COUNT;
+  p += 2 * items;
   for (int place = 0; place < MINIMED_INV_PLACES; place++) {
-    for (int item = 0; item < MINIMED_INV_ITEM_COUNT; item++) {
+    for (int item = 0; item < items; item++) {
       const uint16_t count = (uint16_t)(p[0] | (p[1] << 8));
       const uint16_t max = minimed_inventory_item_max((MinimedInvItem)item);
       loaded.count[place][item] = count > max ? max : count;
