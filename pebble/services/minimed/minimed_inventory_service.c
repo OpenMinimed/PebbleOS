@@ -85,22 +85,40 @@ void minimed_inv_load(void) {
   uint32_t sensor_seen = 0;
   struct pbl_settings_file fd;
   if (pbl_settings_open(&fd, INV_FILE, INV_FILE_SIZE) != 0) {
+    PBL_LOG_WRN("minimed: inventory open fail");
     return;
   }
-  const bool have = pbl_settings_get(&fd, s_inv_key, sizeof(s_inv_key), blob, sizeof(blob)) == 0;
+  // An older blob is shorter, and a read longer than the stored value fails.
+  size_t stored = pbl_settings_get_len(&fd, s_inv_key, sizeof(s_inv_key));
+  if (stored > sizeof(blob)) {
+    stored = sizeof(blob);
+  }
+  const bool have =
+      stored > 0 && pbl_settings_get(&fd, s_inv_key, sizeof(s_inv_key), blob, stored) == 0;
   pbl_settings_get(&fd, s_sensor_key, sizeof(s_sensor_key), &sensor_seen, sizeof(sensor_seen));
   pbl_settings_close(&fd);
 
+  bool loaded_ok = false;
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   if (have) {
     minimed_inventory_init(&loaded);
-    if (minimed_inventory_deserialize(&loaded, blob, sizeof(blob))) {
+    if (minimed_inventory_deserialize(&loaded, blob, stored)) {
       s_inv = loaded;
+      loaded_ok = true;
     }
   }
   s_sensor_seen = sensor_seen;
   s_loaded = true;
   pbl_mutex_unlock(&s_lock);
+
+  // Once per boot: a log that shows whether the stock came back.
+  if (loaded_ok) {
+    PBL_LOG_INFO("minimed: inventory loaded, v%u, %u B", (unsigned)blob[0], (unsigned)stored);
+  } else if (have) {
+    PBL_LOG_WRN("minimed: inventory refused, v%u, %u B", (unsigned)blob[0], (unsigned)stored);
+  } else {
+    PBL_LOG_INFO("minimed: inventory empty");
+  }
 }
 
 void minimed_inv_reservoir_changed(void) {

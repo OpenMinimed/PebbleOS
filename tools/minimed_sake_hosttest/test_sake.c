@@ -1778,6 +1778,21 @@ static void section_predict(void) {
   check("a stale newest reading gives no prediction",
         !minimed_predict_run(&st, now + 20 * 60, tz, &p));
 
+  // A sensor that samples on the middle of the 5-minute marks: the timestamps jitter around
+  // 150 s past the mark, and no reading may share a cell with another.
+  {
+    MinimedPredictState mid;
+    minimed_predict_reset(&mid);
+    static const int jitter[] = {0, -1, 1, -2, 0, 2, -1, 1, 0, -3, 3, -1};
+    const uint32_t base = now + 150;
+    for (int i = 47; i >= 0; i--) {
+      minimed_predict_add_bg(&mid, (uint32_t)((int32_t)(base - (uint32_t)i * 300) + jitter[i % 12]),
+                             120);
+    }
+    check("readings on the middle of the marks fill every cell",
+          minimed_predict_run(&mid, base, tz, &p) && p.bg_cells == 48);
+  }
+
   // Shape checks only: the model is mean-reverting, so a rise does not simply continue. A steep
   // fall must forecast lower than a rise.
   MinimedPrediction rising, falling;
@@ -2255,6 +2270,30 @@ static void section_inventory(void) {
   bad[0] = 9;
   check("a wrong version is refused", !minimed_inventory_deserialize(&back, bad, size));
   check("a cut blob is refused", !minimed_inventory_deserialize(&back, blob, size - 1));
+  {
+    // A v4 blob, from before Tape: seven items, so every table is one entry narrower.
+    enum { OLD = MINIMED_INV_ITEM_COUNT - 1 };
+    uint8_t old[2 + 2 * OLD + 2 * MINIMED_INV_PLACES * OLD + 4 * MINIMED_INV_PLACES] = {0};
+    old[0] = 4;
+    old[1] = 5;
+    for (int item = 0; item < OLD; item++) {
+      old[2 + item] = MINIMED_INV_NO_PLACE;
+    }
+    old[2 + MINIMED_INV_SET] = 2;
+    old[2 + OLD + MINIMED_INV_SENSOR] = 1;
+    const size_t cnt = 2 + 2 * OLD + 2 * OLD * 2 + 2 * MINIMED_INV_NEEDLE; // place 2, needle
+    old[cnt] = 20;
+    MinimedInventory mig;
+    minimed_inventory_init(&mig);
+    check("a v4 blob loads", minimed_inventory_deserialize(&mig, old, sizeof(old)));
+    check("a v4 blob keeps its counts and places",
+          minimed_inventory_count(&mig, 2, MINIMED_INV_NEEDLE) == 20 && mig.active == 5 &&
+              mig.last_place[MINIMED_INV_SET] == 2 && mig.pending[MINIMED_INV_SENSOR] == 1);
+    check("a v4 blob has no tape", minimed_inventory_count(&mig, 2, MINIMED_INV_TAPE) == 0 &&
+                                       mig.last_place[MINIMED_INV_TAPE] == MINIMED_INV_NO_PLACE);
+    check("a cut v4 blob is refused",
+          !minimed_inventory_deserialize(&mig, old, sizeof(old) - 1));
+  }
   memcpy(bad, blob, size);
   bad[1] = 0xFF;                      // places that do not exist
   bad[2 + MINIMED_INV_SET] = 7;       // last place out of range
@@ -2387,24 +2426,30 @@ static void section_meal(void) {
     w.bg[k] = 120.0f;
   }
   check("a flat trace is open to an alert", minimed_meal_gate_open(&w));
-  w.ins[46] = 0.6f;
-  check("a bolus in the last 45 minutes closes the gate", !minimed_meal_gate_open(&w));
-  w.ins[46] = 0.4f;
-  check("a small basal cell does not", minimed_meal_gate_open(&w));
+  w.ins[46] = 4.0f;
+  check("a bolus alone does not close the gate (the pump corrects a rise)",
+        minimed_meal_gate_open(&w));
   w.ins[46] = 0.0f;
-  w.ins[38] = 3.0f; // 50 minutes ago
-  check("a bolus 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.carb[47] = 40.0f;
+  check("a carb entry now closes the gate", !minimed_meal_gate_open(&w));
+  w.carb[47] = 0.0f;
+  w.carb[38] = 40.0f; // 45 minutes ago
+  check("a carb entry 45 minutes ago closes the gate", !minimed_meal_gate_open(&w));
+  w.carb[38] = 0.0f;
+  w.carb[37] = 40.0f; // 50 minutes ago
+  check("a carb entry 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.carb[37] = 0.0f;
   w.bg[43] = 65.0f;
-  check("a reading under 90 in the last 30 minutes closes the gate", !minimed_meal_gate_open(&w));
-  w.bg[43] = 89.0f;
-  check("89 mg/dL (4.9 mmol/L) closes the gate", !minimed_meal_gate_open(&w));
-  w.bg[43] = 90.0f;
-  check("90 mg/dL (5.0 mmol/L) does not", minimed_meal_gate_open(&w));
+  check("a reading under 70 in the last 30 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 69.0f;
+  check("69 mg/dL (3.8 mmol/L) closes the gate", !minimed_meal_gate_open(&w));
+  w.bg[43] = 70.0f;
+  check("70 mg/dL (3.9 mmol/L) does not", minimed_meal_gate_open(&w));
   w.bg[43] = 120.0f;
-  w.bg[41] = 80.0f; // 30 minutes ago
+  w.bg[41] = 65.0f; // 30 minutes ago
   check("a low 30 minutes ago closes the gate", !minimed_meal_gate_open(&w));
   w.bg[41] = 120.0f;
-  w.bg[40] = 80.0f; // 35 minutes ago
+  w.bg[40] = 65.0f; // 35 minutes ago
   check("a low 35 minutes ago does not", minimed_meal_gate_open(&w));
   w.bg[40] = 120.0f;
   w.bg[30] = 65.0f;
