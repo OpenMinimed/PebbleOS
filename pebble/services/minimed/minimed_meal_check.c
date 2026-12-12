@@ -71,7 +71,7 @@ void minimed_meal_check(const MinimedPredictWindow *win, uint8_t bg_cells, const
   prv_delta_str(d15, sizeof(d15), now_bg - win->bg[MINIMED_PREDICT_WINDOW - 4]);
   prv_delta_str(d30, sizeof(d30), now_bg - win->bg[MINIMED_PREDICT_WINDOW - 7]);
   snprintf(body, sizeof(body),
-           "Meal score %ld%%\n%s in 15 min, %s in 30 min\nNo bolus in 45 min\nNow %s",
+           "Meal score %ld%%\n%s in 15 min, %s in 30 min\nNo carbs logged in 45 min\nNow %s",
            (long)pct, d15, d30, bg_str[0] != '\0' ? bg_str : "---");
   char line[32];
   snprintf(line, sizeof(line), "meal alert %ld%%", (long)pct);

@@ -14,8 +14,9 @@
 #define N_INS 39                          // insulin cells t-9 back to t-47
 #define LAG_INS 9                         // cells of insulin the model does not read
 #define BOLUS_U 0.5f
-#define LOW_MGDL 90.0f // 5 mmol/L: below it a snack to treat a low is likely, not a meal
+#define LOW_MGDL 70.0f // 3.9 mmol/L: below it a snack to treat a low is likely, not a meal
 #define LOW_CELLS 6    // how far back a low counts: 30 minutes
+#define CARB_CELLS 9   // how far back a carb entry counts: 45 minutes
 
 _Static_assert(MEAL_N_IN == 25, "meal model input size");
 _Static_assert(MINIMED_PREDICT_WINDOW == 48, "meal model window size");
@@ -130,9 +131,10 @@ bool minimed_meal_above_threshold(float score, uint8_t pct) {
 }
 
 bool minimed_meal_gate_open(const MinimedPredictWindow *in) {
-  // Insulin cells t-8 .. t-1 (cell t itself is not known yet).
-  for (int k = NEW - 8; k < NEW; k++) {
-    if (in->ins[k] >= BOLUS_U) {
+  // A carb entry in the last 45 minutes: the meal is announced. A bolus alone does not close the
+  // gate: the pump's auto corrections follow a rise, and a forgotten meal makes one.
+  for (int k = NEW - CARB_CELLS; k <= NEW; k++) {
+    if (in->carb[k] > 0.0f) {
       return false;
     }
   }

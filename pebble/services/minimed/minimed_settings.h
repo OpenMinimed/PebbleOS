@@ -62,13 +62,20 @@ void minimed_settings_set_features(uint8_t mask);
 uint8_t minimed_settings_get_hypo_treat_pct(void);
 //! Persists only when the value changes. A value above 100 is ignored; 0 treats on every score.
 void minimed_settings_set_hypo_treat_pct(uint8_t pct);
+//! The level after the current one in the menu's list (50, 40, 32, 20 %: from fewer alerts to more
+//! lows caught), wrapping round. A level not in the list goes to the next lower one.
+uint8_t minimed_settings_next_hypo_treat_pct(void);
 
 //! The meal detector's alert level, in percent of its score (see minimed_meal_percent). Default
 //! MINIMED_MEAL_ALERT_DEFAULT, about one alert a day. Persists only when the value changes; a
 //! value above 100 is ignored.
-#define MINIMED_MEAL_ALERT_DEFAULT 21
+#define MINIMED_MEAL_ALERT_DEFAULT 15
 uint8_t minimed_settings_get_meal_alert_pct(void);
 void minimed_settings_set_meal_alert_pct(uint8_t pct);
+//! The level after the current one in the menu's list (21, 15, 12, 10 %: from about one alert in
+//! two days to two and a half a day), wrapping round. A level not in the list goes to the next
+//! lower one.
+uint8_t minimed_settings_next_meal_alert_pct(void);
 
 //! The unit of every glucose number the watch writes as text (the BG string, the hypo alert, the
 //! stats): false is mmol/L, the default, true is mg/dL. Persists only when the value changes.
