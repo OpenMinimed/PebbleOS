@@ -60,8 +60,6 @@ typedef struct {
   Window window;
   MenuLayer menu;
   const ToggleList *list;
-  NumberWindow *number; //!< the threshold editor, while one exists
-  bool editing_meal;    //!< that editor sets the meal alert level, not the treat score
 } ToggleWindow;
 
 typedef struct {
@@ -412,37 +410,6 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   menu_cell_basic_draw(ctx, cell, item->title, value, NULL);
 }
 
-// The treat threshold is any whole percent from 0 to 100; 32 is the model's validated cut-off.
-static void prv_threshold_selected(NumberWindow *number_window, void *context) {
-  ToggleWindow *toggle = context;
-  const uint8_t value = (uint8_t)number_window_get_value(number_window);
-  if (toggle->editing_meal) {
-    minimed_settings_set_meal_alert_pct(value);
-  } else {
-    minimed_settings_set_hypo_treat_pct(value);
-  }
-  menu_layer_reload_data(&toggle->menu);
-  app_window_stack_remove(&number_window->window, true /* animated */);
-}
-
-static void prv_threshold_edit(ToggleWindow *toggle, bool meal) {
-  toggle->editing_meal = meal;
-  // The previous editor is off the window stack by now; the click handler that closed it is done.
-  number_window_destroy(toggle->number);
-  toggle->number = number_window_create(
-      meal ? "Meal score %" : "Treat score %",
-      (NumberWindowCallbacks){.selected = prv_threshold_selected}, toggle);
-  if (!toggle->number) {
-    return;
-  }
-  number_window_set_min(toggle->number, 0);
-  number_window_set_max(toggle->number, 100);
-  number_window_set_step_size(toggle->number, 1);
-  number_window_set_value(toggle->number, meal ? minimed_settings_get_meal_alert_pct()
-                                                 : minimed_settings_get_hypo_treat_pct());
-  app_window_stack_push(&toggle->number->window, true /* animated */);
-}
-
 static void prv_reset_confirm(ClickRecognizerRef recognizer, void *context) {
   minimed_forecast_reset_score();
   confirmation_dialog_pop(context);
@@ -474,8 +441,15 @@ static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) 
     prv_reset_push();
     return;
   }
-  if (item->is_hypo_threshold || item->is_meal_threshold) {
-    prv_threshold_edit(toggle, item->is_meal_threshold);
+  // Each threshold steps through its fixed levels.
+  if (item->is_hypo_threshold) {
+    minimed_settings_set_hypo_treat_pct(minimed_settings_next_hypo_treat_pct());
+    menu_layer_reload_data(menu);
+    return;
+  }
+  if (item->is_meal_threshold) {
+    minimed_settings_set_meal_alert_pct(minimed_settings_next_meal_alert_pct());
+    menu_layer_reload_data(menu);
     return;
   }
   prv_item_toggle(item);
@@ -494,8 +468,6 @@ static void prv_toggle_load(Window *window) {
 
 static void prv_toggle_unload(Window *window) {
   ToggleWindow *toggle = window_get_user_data(window);
-  number_window_destroy(toggle->number);
-  toggle->number = NULL;
   menu_layer_deinit(&toggle->menu);
 }
 
