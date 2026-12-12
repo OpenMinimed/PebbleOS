@@ -150,9 +150,11 @@ static void prv_settle_slot(MinimedPredictState *st, int32_t cell) {
   }
 }
 
-// Cell index of a timestamp, snapped to the nearest 5-minute mark like the training grid.
-static int32_t prv_cell_of(uint32_t ts) {
-  return (int32_t)((ts + MINIMED_PREDICT_CELL_SECS / 2) / MINIMED_PREDICT_CELL_SECS);
+// Cell index of a timestamp, snapped to the nearest cell mark. The marks sit `phase` seconds off
+// the 5-minute ones, where the sensor's own samples are.
+static int32_t prv_cell_of(const MinimedPredictState *st, uint32_t ts) {
+  return (int32_t)(((int64_t)ts - st->phase + MINIMED_PREDICT_CELL_SECS / 2) /
+                   MINIMED_PREDICT_CELL_SECS);
 }
 
 // The slot for a cell, advancing the ring if the cell is newer than any so far. NULL-equivalent
@@ -189,7 +191,12 @@ static int prv_touch(MinimedPredictState *st, int32_t cell) {
 void minimed_predict_add_bg(MinimedPredictState *st, uint32_t ts, int32_t mgdl) {
   if (mgdl <= 0)
     return;
-  const int s = prv_touch(st, prv_cell_of(ts));
+  if (!st->phase_set) {
+    const int32_t off = (int32_t)(ts % MINIMED_PREDICT_CELL_SECS);
+    st->phase = (int16_t)(off >= MINIMED_PREDICT_CELL_SECS / 2 ? off - MINIMED_PREDICT_CELL_SECS : off);
+    st->phase_set = true;
+  }
+  const int s = prv_touch(st, prv_cell_of(st, ts));
   if (s < 0)
     return;
   st->bg[s] = (float)mgdl;
@@ -199,7 +206,7 @@ void minimed_predict_add_bg(MinimedPredictState *st, uint32_t ts, int32_t mgdl) 
 void minimed_predict_add_insulin(MinimedPredictState *st, uint32_t ts, float units) {
   if (units <= 0.0f)
     return;
-  const int s = prv_touch(st, prv_cell_of(ts));
+  const int s = prv_touch(st, prv_cell_of(st, ts));
   if (s >= 0)
     st->ins[s] += units;
 }
@@ -207,14 +214,14 @@ void minimed_predict_add_insulin(MinimedPredictState *st, uint32_t ts, float uni
 void minimed_predict_add_carbs(MinimedPredictState *st, uint32_t ts, float grams) {
   if (grams <= 0.0f)
     return;
-  const int s = prv_touch(st, prv_cell_of(ts));
+  const int s = prv_touch(st, prv_cell_of(st, ts));
   if (s >= 0)
     st->carb[s] += grams;
 }
 
 void minimed_predict_set_basal(MinimedPredictState *st, uint32_t ts, float u_per_h) {
   st->basal_u_per_h = u_per_h > 0.0f ? u_per_h : 0.0f;
-  st->basal_from = prv_cell_of(ts);
+  st->basal_from = prv_cell_of(st, ts);
 }
 
 // -- Run ------------------------------------------------------------------------------------------
@@ -244,7 +251,7 @@ bool minimed_predict_run(const MinimedPredictState *st, uint32_t now, int32_t gm
   }
   if (!set)
     return false;
-  if ((int64_t)now - (int64_t)newest * MINIMED_PREDICT_CELL_SECS >
+  if ((int64_t)now - ((int64_t)newest * MINIMED_PREDICT_CELL_SECS + st->phase) >
       STALE_SECS + MINIMED_PREDICT_CELL_SECS / 2) {
     return false;
   }
