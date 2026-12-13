@@ -6,14 +6,13 @@
 #ifdef CONFIG_MINIMED_INVENTORY
 
 #include "applib/app_malloc.h"
+#include "applib/ui/selection_layer.h"
 #include "applib/ui/ui.h"
-#include "kernel/ui/system_icons.h"
 #include "minimed_inventory_service.h"
 #include "minimed_sake_app.h"
 #include "process_state/app_state/app_state.h"
 #include "shell/prefs.h"
 
-#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,10 +21,8 @@ typedef struct {
   MenuLayer list_menu;
   Window detail_window;
   MenuLayer detail_menu;
-  NumberWindow *number; //!< the count editor, while one exists
   MinimedInventory inv; //!< a copy, refreshed whenever a window shows or the stock changes
   uint8_t place;        //!< the place of the detail window, MINIMED_INV_NO_PLACE for the totals
-  uint8_t edit_item;
 } InventoryUi;
 
 static void prv_init_menu(MenuLayer *menu, Window *window, void *context,
@@ -98,198 +95,165 @@ static void prv_detail_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   menu_cell_basic_draw(ctx, cell, minimed_inventory_item_name((MinimedInvItem)row), value, NULL);
 }
 
-// A whole count: the number window of the system.
-static void prv_count_selected(NumberWindow *number_window, void *context) {
-  InventoryUi *ui = context;
-  minimed_inv_set_count(ui->place, (MinimedInvItem)ui->edit_item,
-                        (uint16_t)number_window_get_value(number_window));
-  minimed_inv_get(&ui->inv);
-  menu_layer_reload_data(&ui->detail_menu);
-  app_window_stack_remove(&number_window->window, true /* animated */);
-}
+// Count editor
+////////////////
 
-// A count with a decimal: one window, built like the number window, with two fields. Up and Down
-// change the field in focus. OK moves from the whole pieces to the tenths, and accepts on the
-// tenths. Back goes from the tenths to the whole pieces, and leaves without a change from there.
+// Laid out like the system's time pickers: a large title, the value in wide cells, the one in
+// focus in the theme's highlight colour.
+#if PBL_DISPLAY_HEIGHT >= 200
+#define EDIT_TITLE_FONT FONT_KEY_GOTHIC_28_BOLD
+#define EDIT_CELL_FONT  FONT_KEY_GOTHIC_36_BOLD
+#define EDIT_NOTE_FONT  FONT_KEY_GOTHIC_24_BOLD
+#define EDIT_CELL_H     54
+#else
+#define EDIT_TITLE_FONT FONT_KEY_GOTHIC_24_BOLD
+#define EDIT_CELL_FONT  FONT_KEY_GOTHIC_28_BOLD
+#define EDIT_NOTE_FONT  FONT_KEY_GOTHIC_18_BOLD
+#define EDIT_CELL_H     40
+#endif
+#define EDIT_MARGIN   PBL_IF_RECT_ELSE(8, 26)
+#define EDIT_CELL_GAP 4
+
+//! One cell for a whole count, two (the whole pieces, then the tenths) for a count with a decimal.
+//! Up and Down change the cell in focus, OK goes to the next cell and saves on the last one, Back
+//! leaves without a change.
 typedef struct {
-  Window window; //!< first, so the update proc can find the editor from its layer
-  ActionBarLayer action_bar;
+  Window window;
+  StatusBarLayer status;
+  TextLayer title;
+  TextLayer note;
+  SelectionLayer selection;
   InventoryUi *ui;
-  uint16_t value; //!< in tenths
+  uint16_t value; //!< in units of 1/scale
   uint16_t start;
   uint16_t max;
+  uint16_t scale;
   uint8_t item;
   uint8_t place;
-  bool tenths; //!< the tenths are in focus, else the whole pieces
   bool accepted;
-} DecimalEdit;
+  char cell_text[8];
+} CountEdit;
 
-static void prv_decimal_update_proc(Layer *layer, GContext *ctx) {
-  static_assert(offsetof(Window, layer) == 0, "");
-  static_assert(offsetof(DecimalEdit, window) == 0, "");
-  const DecimalEdit *edit = (const DecimalEdit *)layer;
-  const uint16_t scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
-
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, &layer->bounds);
-  graphics_context_set_text_color(ctx, GColorBlack);
-
-  const int16_t x_margin = 5;
-  GRect frame =
-      grect_inset(layer->bounds, GEdgeInsets(0, ACTION_BAR_WIDTH + x_margin, 0, x_margin));
-  frame.origin.y = PBL_IF_ROUND_ELSE(40, 16);
-  frame.size.h = 30;
-  graphics_draw_text(ctx, minimed_inventory_item_name((MinimedInvItem)edit->item),
-                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), frame,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  // The two fields side by side, the one in focus inverted.
-  char whole[12];
-  char tenth[8];
-  snprintf(whole, sizeof(whole), "%u", (unsigned)(edit->value / scale));
-  snprintf(tenth, sizeof(tenth), ".%u", (unsigned)(edit->value % scale));
-  const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
-  const GRect measure = GRect(0, 0, 100, 40);
-  const GSize whole_size = app_graphics_text_layout_get_content_size(
-      whole, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-  const GSize tenth_size = app_graphics_text_layout_get_content_size(
-      tenth, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-  const int16_t pad = 4;
-  const int16_t total = whole_size.w + tenth_size.w + 4 * pad;
-  GRect whole_box = GRect(frame.origin.x + (frame.size.w - total) / 2, frame.origin.y + 38,
-                          whole_size.w + 2 * pad, 36);
-  GRect tenth_box =
-      GRect(whole_box.origin.x + whole_box.size.w, whole_box.origin.y, tenth_size.w + 2 * pad, 36);
-  const GRect *focus = edit->tenths ? &tenth_box : &whole_box;
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, focus);
-  for (int i = 0; i < 2; i++) {
-    const GRect *box = i == 0 ? &whole_box : &tenth_box;
-    graphics_context_set_text_color(ctx, box == focus ? GColorWhite : GColorBlack);
-    GRect text_box = *box;
-    text_box.origin.x += pad;
-    text_box.size.w -= pad;
-    graphics_draw_text(ctx, i == 0 ? whole : tenth, font, text_box,
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+static char *prv_count_cell_text(unsigned index, void *context) {
+  CountEdit *edit = context;
+  if (index == 0) {
+    snprintf(edit->cell_text, sizeof(edit->cell_text), "%u", (unsigned)(edit->value / edit->scale));
+  } else {
+    snprintf(edit->cell_text, sizeof(edit->cell_text), ".%u", (unsigned)(edit->value % edit->scale));
   }
-
-  graphics_context_set_text_color(ctx, GColorBlack);
-  frame.origin.y = whole_box.origin.y + 44;
-  frame.size.h = 36;
-  graphics_draw_text(ctx, edit->tenths ? "OK: save\nBack: whole" : "OK: tenths\nBack: cancel",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_14), frame,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  return edit->cell_text;
 }
 
-static void prv_decimal_step(DecimalEdit *edit, int delta) {
-  const int scale = minimed_inventory_item_scale((MinimedInvItem)edit->item);
-  int whole = edit->value / scale;
-  int tenth = edit->value % scale;
-  if (edit->tenths) {
-    tenth += delta;
+// The whole pieces step by one piece, the tenths by one tenth without carrying into the pieces.
+static void prv_count_step(CountEdit *edit, unsigned index, int delta) {
+  const int whole = edit->value / edit->scale;
+  const int frac = edit->value % edit->scale;
+  int value;
+  if (index == 0) {
+    value = (whole + delta) * edit->scale + frac;
   } else {
-    whole += delta;
+    if (frac + delta < 0 || frac + delta >= edit->scale) {
+      return;
+    }
+    value = edit->value + delta;
   }
-  const int value = whole * scale + tenth;
-  if (whole < 0 || tenth < 0 || tenth >= scale || value > edit->max) {
+  if (value < 0 || value > edit->max) {
     return;
   }
   edit->value = (uint16_t)value;
-  layer_mark_dirty(&edit->window.layer);
 }
 
-static void prv_decimal_up(ClickRecognizerRef recognizer, void *context) {
-  prv_decimal_step(context, 1);
+static void prv_count_inc(unsigned index, void *context) {
+  prv_count_step(context, index, 1);
 }
 
-static void prv_decimal_down(ClickRecognizerRef recognizer, void *context) {
-  prv_decimal_step(context, -1);
+static void prv_count_dec(unsigned index, void *context) {
+  prv_count_step(context, index, -1);
 }
 
-static void prv_decimal_select(ClickRecognizerRef recognizer, void *context) {
-  DecimalEdit *edit = context;
-  if (!edit->tenths) {
-    edit->tenths = true;
-    layer_mark_dirty(&edit->window.layer);
-    return;
-  }
+static void prv_count_complete(void *context) {
+  CountEdit *edit = context;
   edit->accepted = true;
   app_window_stack_pop(true /* animated */);
 }
 
-static void prv_decimal_back(ClickRecognizerRef recognizer, void *context) {
-  DecimalEdit *edit = context;
-  if (edit->tenths) {
-    edit->tenths = false;
-    layer_mark_dirty(&edit->window.layer);
-    return;
+static void prv_count_text_init(TextLayer *text, Window *window, const GRect *frame,
+                                const char *font_key, const char *str) {
+  text_layer_init_with_parameters(text, frame, str, fonts_get_system_font(font_key), GColorBlack,
+                                  GColorClear, GTextAlignmentCenter,
+                                  GTextOverflowModeTrailingEllipsis);
+  layer_add_child(&window->layer, &text->layer);
+}
+
+static void prv_count_load(Window *window) {
+  CountEdit *edit = window_get_user_data(window);
+  const GRect bounds = window->layer.bounds;
+  const int16_t width = bounds.size.w - 2 * EDIT_MARGIN;
+  const int16_t cell_y = bounds.size.h / 2 - EDIT_CELL_H / 2;
+
+  prv_count_text_init(&edit->title, window, &GRect(EDIT_MARGIN, bounds.size.h / 7, width, 36),
+                      EDIT_TITLE_FONT, minimed_inventory_item_name((MinimedInvItem)edit->item));
+  prv_count_text_init(&edit->note, window,
+                      &GRect(EDIT_MARGIN, cell_y + EDIT_CELL_H + 6, width, 30), EDIT_NOTE_FONT,
+                      minimed_inventory_place_name(edit->place));
+
+  const bool decimal = edit->scale > 1;
+  SelectionLayer *selection = &edit->selection;
+  selection_layer_init(selection, &GRect(EDIT_MARGIN, cell_y, width, EDIT_CELL_H), decimal ? 2 : 1);
+  if (decimal) {
+    const int16_t whole_w = (width - EDIT_CELL_GAP) * 3 / 5;
+    selection_layer_set_cell_width(selection, 0, whole_w);
+    selection_layer_set_cell_width(selection, 1, width - EDIT_CELL_GAP - whole_w);
+  } else {
+    selection_layer_set_cell_width(selection, 0, width);
   }
-  app_window_stack_pop(true /* animated */);
+  selection_layer_set_cell_padding(selection, EDIT_CELL_GAP);
+  selection_layer_set_font(selection, fonts_get_system_font(EDIT_CELL_FONT));
+  selection_layer_set_active_bg_color(
+      selection, PBL_IF_COLOR_ELSE(shell_prefs_get_theme_highlight_color(), GColorBlack));
+  selection_layer_set_inactive_bg_color(selection, GColorDarkGray);
+  selection_layer_set_callbacks(selection, edit,
+                                (SelectionLayerCallbacks){
+                                  .get_cell_text = prv_count_cell_text,
+                                  .complete = prv_count_complete,
+                                  .increment = prv_count_inc,
+                                  .decrement = prv_count_dec,
+                                });
+  selection_layer_set_click_config_onto_window(selection, window);
+  layer_add_child(&window->layer, &selection->layer);
+
+  status_bar_layer_init(&edit->status);
+  status_bar_layer_set_colors(&edit->status, GColorClear, GColorBlack);
+  layer_add_child(&window->layer, &edit->status.layer);
 }
 
-static void prv_decimal_clicks(void *context) {
-  window_single_repeating_click_subscribe(BUTTON_ID_UP, 80, prv_decimal_up);
-  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 80, prv_decimal_down);
-  window_single_click_subscribe(BUTTON_ID_SELECT, prv_decimal_select);
-  window_single_click_subscribe(BUTTON_ID_BACK, prv_decimal_back);
-}
-
-static void prv_decimal_load(Window *window) {
-  DecimalEdit *edit = window_get_user_data(window);
-  action_bar_layer_init(&edit->action_bar);
-  action_bar_layer_set_context(&edit->action_bar, edit);
-  action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_UP, &s_bar_icon_up_bitmap);
-  action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_DOWN, &s_bar_icon_down_bitmap);
-  action_bar_layer_set_icon(&edit->action_bar, BUTTON_ID_SELECT, &s_bar_icon_check_bitmap);
-  action_bar_layer_add_to_window(&edit->action_bar, &edit->window);
-  action_bar_layer_set_click_config_provider(&edit->action_bar, prv_decimal_clicks);
-}
-
-static void prv_decimal_unload(Window *window) {
-  DecimalEdit *edit = window_get_user_data(window);
+static void prv_count_unload(Window *window) {
+  CountEdit *edit = window_get_user_data(window);
   if (edit->accepted && edit->value != edit->start) {
     minimed_inv_set_count(edit->place, (MinimedInvItem)edit->item, edit->value);
     minimed_inv_get(&edit->ui->inv);
     menu_layer_reload_data(&edit->ui->detail_menu);
   }
-  action_bar_layer_deinit(&edit->action_bar);
+  status_bar_layer_deinit(&edit->status);
+  selection_layer_deinit(&edit->selection);
+  text_layer_deinit(&edit->note);
+  text_layer_deinit(&edit->title);
   app_free(edit);
 }
 
-static void prv_edit_decimal(InventoryUi *ui, uint8_t item) {
-  DecimalEdit *edit = app_zalloc_check(sizeof(*edit));
+static void prv_edit_count(InventoryUi *ui, uint8_t item) {
+  CountEdit *edit = app_zalloc_check(sizeof(*edit));
   edit->ui = ui;
   edit->item = item;
   edit->place = ui->place;
+  edit->scale = minimed_inventory_item_scale((MinimedInvItem)item);
   edit->max = minimed_inventory_item_max((MinimedInvItem)item);
   edit->start = edit->value = minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)item);
   window_init(&edit->window, WINDOW_NAME("MiniMed Count"));
   window_set_user_data(&edit->window, edit);
   window_set_window_handlers(
-      &edit->window, &(WindowHandlers){.load = prv_decimal_load, .unload = prv_decimal_unload});
-  layer_set_update_proc(&edit->window.layer, prv_decimal_update_proc);
+      &edit->window, &(WindowHandlers){.load = prv_count_load, .unload = prv_count_unload});
   app_window_stack_push(&edit->window, true /* animated */);
-}
-
-static void prv_edit_count(InventoryUi *ui, uint8_t item) {
-  if (minimed_inventory_item_scale((MinimedInvItem)item) > 1) {
-    prv_edit_decimal(ui, item);
-    return;
-  }
-  // The previous editor is off the window stack by now; the click handler that closed it is done.
-  number_window_destroy(ui->number);
-  ui->edit_item = item;
-  ui->number = number_window_create(minimed_inventory_item_name((MinimedInvItem)item),
-                                    (NumberWindowCallbacks){.selected = prv_count_selected}, ui);
-  if (!ui->number) {
-    return;
-  }
-  number_window_set_min(ui->number, 0);
-  number_window_set_max(ui->number, minimed_inventory_item_max((MinimedInvItem)item));
-  number_window_set_step_size(ui->number, 1);
-  number_window_set_value(ui->number,
-                          minimed_inventory_count(&ui->inv, ui->place, (MinimedInvItem)item));
-  app_window_stack_push(&ui->number->window, true /* animated */);
 }
 
 static void prv_detail_select(MenuLayer *menu, MenuIndex *index, void *context) {
@@ -322,8 +286,6 @@ static void prv_detail_load(Window *window) {
 static void prv_detail_unload(Window *window) {
   InventoryUi *ui = window_get_user_data(window);
   menu_layer_deinit(&ui->detail_menu);
-  number_window_destroy(ui->number);
-  ui->number = NULL;
 }
 
 static void prv_detail_push(InventoryUi *ui, uint8_t place) {
