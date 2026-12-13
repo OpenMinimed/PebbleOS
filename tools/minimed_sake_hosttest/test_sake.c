@@ -2439,9 +2439,19 @@ static void section_meal(void) {
   w.carb[38] = 40.0f; // 45 minutes ago
   check("a carb entry 45 minutes ago closes the gate", !minimed_meal_gate_open(&w));
   w.carb[38] = 0.0f;
-  w.carb[37] = 40.0f; // 50 minutes ago
-  check("a carb entry 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.carb[37] = 15.0f; // 50 minutes ago
+  check("a snack of 15 g 50 minutes ago does not", minimed_meal_gate_open(&w));
+  w.carb[37] = 16.0f;
+  check("a meal above 15 g 50 minutes ago closes the gate", !minimed_meal_gate_open(&w));
   w.carb[37] = 0.0f;
+  w.carb[0] = 65.0f; // 3 h 55 min ago, the oldest cell of the window
+  check("a meal at the far end of the 4 h window closes the gate", !minimed_meal_gate_open(&w));
+  w.carb[0] = 10.0f;
+  check("a snack there does not", minimed_meal_gate_open(&w));
+  w.carb[0] = 0.0f;
+  w.carb[45] = 10.0f; // 10 minutes ago
+  check("a snack in the last 45 minutes closes the gate", !minimed_meal_gate_open(&w));
+  w.carb[45] = 0.0f;
   w.bg[43] = 65.0f;
   check("a reading under 70 in the last 30 minutes closes the gate", !minimed_meal_gate_open(&w));
   w.bg[43] = 69.0f;

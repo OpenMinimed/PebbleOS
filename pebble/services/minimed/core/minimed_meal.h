@@ -19,13 +19,13 @@ float minimed_meal_score(const MinimedPredictWindow *in);
 
 //! The score as a percentage, 100 / (1 + exp(-score)): 50 is the net's own even point. It is a
 //! ranking, not the chance of a meal: the net was trained on a population where about 1 in 12
-//! readings follows a meal. 21 % is the default alert level, about 0.8 alerts a day past the gate.
+//! readings follows a meal. The alert level is a setting (MINIMED_MEAL_ALERT_DEFAULT).
 float minimed_meal_percent(float score);
 
 //! True when the score reaches `pct` percent (0 is always, 100 never).
 bool minimed_meal_above_threshold(float score, uint8_t pct);
 
-//! True when an alert makes sense at all: no bolus of 0.5 U or more in the last 45 minutes (the
-//! meal is covered) and no reading under 90 mg/dL (5 mmol/L) in the last 30 minutes (a rebound
-//! from a low, or the snack that treats one).
+//! True when an alert makes sense at all: no carb entry above 15 g in the window (4 hours) and none
+//! at all in the last 45 minutes (the rise is announced), and no reading under 70 mg/dL
+//! (3.9 mmol/L) in the last 30 minutes (a rebound from a low, or the snack that treats one).
 bool minimed_meal_gate_open(const MinimedPredictWindow *in);
