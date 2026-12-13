@@ -7,7 +7,6 @@
 #include <pbl/settings/settings.h>
 
 #include <pbl/logging/logging.h>
-#include <pbl/util/size.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -178,26 +177,6 @@ static void prv_store_meal_alert_cb(void *data) {
     PBL_LOG_WRN("minimed: settings persist set fail");
   }
   pbl_settings_close(&fd);
-}
-
-// The first level below `cur` in a falling list, else the first one.
-static uint8_t prv_next_level(uint8_t cur, const uint8_t *levels, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    if (levels[i] < cur) {
-      return levels[i];
-    }
-  }
-  return levels[0];
-}
-
-uint8_t minimed_settings_next_meal_alert_pct(void) {
-  static const uint8_t levels[] = {21, 15, 12, 10};
-  return prv_next_level(s_meal_alert_pct, levels, PBL_ARRAY_SIZE(levels));
-}
-
-uint8_t minimed_settings_next_hypo_treat_pct(void) {
-  static const uint8_t levels[] = {50, 40, 32, 20};
-  return prv_next_level(s_hypo_treat_pct, levels, PBL_ARRAY_SIZE(levels));
 }
 
 void minimed_settings_set_meal_alert_pct(uint8_t pct) {
