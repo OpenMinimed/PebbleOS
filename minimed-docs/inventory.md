@@ -41,9 +41,10 @@ the totals or the questions. Without a place that is on, the feature stays quiet
 ### Setting up
 
 After a pharmacy visit, open **Inventory**, open a place (the rows with an arrow), switch it on, and set the count of each
-supply. An item with a decimal is set on one screen with two fields. Up and Down change the field in
-focus, first the whole pieces. OK moves on to the tenths, and accepts there. Back goes from the
-tenths to the whole pieces, and leaves without a change from there. Each place shows when its counts
+supply. The count screen looks like the system's time pickers: the value in a large cell, the field
+in focus in the theme colour. An item with a decimal has two fields, first the whole pieces, then
+the tenths. Up and Down change the field in focus, OK moves on to the next field and accepts on the
+last one, and Back leaves without a change. Each place shows when its counts
 changed last, as a date and a time in the local time zone, in the last row. The **Total stock** row shows the sum over the places that are on.
 
 ### A change is seen
