@@ -31,8 +31,9 @@
 #define MINIMED_EXPORT_STATE_SYNCED  0 //!< the server has every record of the pump
 #define MINIMED_EXPORT_STATE_SYNCING 1 //!< records are on their way
 #define MINIMED_EXPORT_STATE_ERROR   2 //!< the server lacks records and has taken none for a while
-//! Minute ticks without progress, while the server lacks records, before the state is ERROR.
-#define MINIMED_EXPORT_STALL_TICKS 3
+//! Minute ticks without progress, while the server lacks records, before the state is ERROR. Half
+//! an hour: a phone without signal for a while is not yet an error.
+#define MINIMED_EXPORT_STALL_TICKS 30
 //! Seconds the server has to lack records before the state is SYNCING. A batch on a slow mobile
 //! network and a slow server takes a while, and a record that arrives and goes through at once
 //! should not make the icon blink.
