@@ -23,7 +23,7 @@ number than before (the server lost data) makes the watch read the pump again fr
 |---|---|
 | Synced | The server has every record of the pump |
 | Syncing | Records are on their way |
-| Error | The server lacks records and took none for 3 minutes |
+| Error | The server lacks records and took none for 30 minutes |
 
 A short delay of 20 seconds keeps the icon from blinking when a record goes through at once.
 
