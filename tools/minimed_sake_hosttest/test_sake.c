@@ -1164,9 +1164,12 @@ static void section_export(void) {
     minimed_export_set_cursor(&st, 505);
     minimed_export_tick(&st, 511);
     check("export state: an answer that moved restarts the count", st.stall_ticks == 0);
-    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS; i++) {
+    for (int i = 0; i < MINIMED_EXPORT_STALL_TICKS - 1; i++) {
       minimed_export_tick(&st, 511);
     }
+    check("export state: one tick short of the stall limit is still syncing",
+          minimed_export_state(&st, 511, t0 + 400) == MINIMED_EXPORT_STATE_SYNCING);
+    minimed_export_tick(&st, 511);
     check("export state: no progress for the stall limit is an error",
           minimed_export_state(&st, 511, t0 + 400) == MINIMED_EXPORT_STATE_ERROR);
     minimed_export_set_cursor(&st, 511);
