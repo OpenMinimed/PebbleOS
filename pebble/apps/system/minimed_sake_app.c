@@ -33,16 +33,28 @@
 #define SAKE_APP_REFRESH_MS      400
 #define SAKE_APP_MENU_REFRESH_MS 1000
 
-//! One row in a submenu: an on/off bit in the alerts or the features settings mask, or the hypo
-//! model's treat threshold, which opens a number editor (0-100), or the predictor's score reset,
-//! which asks first, or the meal detector's alert level (a number editor too).
+//! One fixed level of a threshold, with a short note on what it means.
+typedef struct {
+  uint8_t pct;
+  const char *note;
+} Level;
+
+//! A threshold picked from fixed levels in a list of its own.
+typedef struct {
+  const Level *levels;
+  uint16_t num_levels;
+  uint8_t (*get)(void);
+  void (*set)(uint8_t pct);
+} LevelList;
+
+//! One row in a submenu: an on/off bit in the alerts or the features settings mask, or a threshold,
+//! which opens its list of levels, or the predictor's score reset, which asks first.
 typedef struct {
   const char *title;
   bool is_feature;
   uint8_t bit;
-  bool is_hypo_threshold;
   bool is_reset_score;
-  bool is_meal_threshold;
+  const LevelList *levels; //!< not NULL: a threshold
 } ToggleItem;
 
 typedef struct {
@@ -59,7 +71,14 @@ static const ToggleList s_pump_alerts = {s_pump_alert_items, ARRAY_LENGTH(s_pump
 typedef struct {
   Window window;
   MenuLayer menu;
+  const LevelList *list;
+} LevelWindow;
+
+typedef struct {
+  Window window;
+  MenuLayer menu;
   const ToggleList *list;
+  LevelWindow level;
 } ToggleWindow;
 
 typedef struct {
@@ -398,16 +417,83 @@ static void prv_toggle_draw_row(GContext *ctx, const Layer *cell, MenuIndex *ind
   const char *value;
   if (item->is_reset_score) {
     value = NULL;
-  } else if (item->is_hypo_threshold) {
-    snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_hypo_treat_pct());
-    value = pct;
-  } else if (item->is_meal_threshold) {
-    snprintf(pct, sizeof(pct), "%u%%", (unsigned)minimed_settings_get_meal_alert_pct());
+  } else if (item->levels) {
+    snprintf(pct, sizeof(pct), "%u%%", (unsigned)item->levels->get());
     value = pct;
   } else {
     value = prv_item_on(item) ? "On" : "Off";
   }
   menu_cell_basic_draw(ctx, cell, item->title, value, NULL);
+  if (item->levels) {
+    minimed_app_draw_chevron(ctx, cell);
+  }
+}
+
+// Level list
+//////////////
+
+static uint16_t prv_level_num_rows(MenuLayer *menu, uint16_t section, void *context) {
+  const LevelWindow *w = context;
+  return w->list->num_levels;
+}
+
+// A radio button at the right edge of a row, filled on the level in use.
+static void prv_draw_radio(GContext *ctx, const Layer *cell, bool on) {
+  const GRect bounds = layer_get_bounds_by_value(cell);
+  const GPoint centre = GPoint(bounds.size.w - 14, bounds.size.h / 2);
+  const GColor color = menu_cell_layer_is_highlighted(cell)
+                           ? gcolor_legible_over(shell_prefs_get_theme_highlight_color())
+                           : GColorBlack;
+  graphics_context_set_stroke_color(ctx, color);
+  graphics_context_set_fill_color(ctx, color);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_circle(ctx, centre, 7);
+  if (on) {
+    graphics_fill_circle(ctx, centre, 3);
+  }
+}
+
+static void prv_level_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
+  const LevelWindow *w = context;
+  const Level *level = &w->list->levels[index->row];
+  char pct[8];
+  snprintf(pct, sizeof(pct), "%u%%", (unsigned)level->pct);
+  menu_cell_basic_draw(ctx, cell, pct, level->note, NULL);
+  prv_draw_radio(ctx, cell, level->pct == w->list->get());
+}
+
+static void prv_level_select(MenuLayer *menu, MenuIndex *index, void *context) {
+  const LevelWindow *w = context;
+  w->list->set(w->list->levels[index->row].pct);
+  app_window_stack_pop(true /* animated */);
+}
+
+static void prv_level_load(Window *window) {
+  LevelWindow *w = window_get_user_data(window);
+  prv_init_menu(&w->menu, window, w,
+                &(MenuLayerCallbacks){
+                  .get_num_rows = prv_level_num_rows,
+                  .draw_row = prv_level_draw_row,
+                  .select_click = prv_level_select,
+                });
+  // Start on the level in use.
+  const uint8_t cur = w->list->get();
+  for (uint16_t i = 0; i < w->list->num_levels; i++) {
+    if (w->list->levels[i].pct == cur) {
+      menu_layer_set_selected_index(&w->menu, MenuIndex(0, i), MenuRowAlignCenter, false);
+      break;
+    }
+  }
+}
+
+static void prv_level_unload(Window *window) {
+  LevelWindow *w = window_get_user_data(window);
+  menu_layer_deinit(&w->menu);
+}
+
+static void prv_level_push(LevelWindow *w, const LevelList *list) {
+  w->list = list;
+  app_window_stack_push(&w->window, true /* animated */);
 }
 
 static void prv_reset_confirm(ClickRecognizerRef recognizer, void *context) {
@@ -441,15 +527,8 @@ static void prv_toggle_select(MenuLayer *menu, MenuIndex *index, void *context) 
     prv_reset_push();
     return;
   }
-  // Each threshold steps through its fixed levels.
-  if (item->is_hypo_threshold) {
-    minimed_settings_set_hypo_treat_pct(minimed_settings_next_hypo_treat_pct());
-    menu_layer_reload_data(menu);
-    return;
-  }
-  if (item->is_meal_threshold) {
-    minimed_settings_set_meal_alert_pct(minimed_settings_next_meal_alert_pct());
-    menu_layer_reload_data(menu);
+  if (item->levels) {
+    prv_level_push(&toggle->level, item->levels);
     return;
   }
   prv_item_toggle(item);
@@ -552,11 +631,25 @@ static void prv_pump_alerts_select(MinimedSakeAppData *data) {
 }
 
 #ifdef CONFIG_MINIMED_HYPO
+// From fewer needless alerts to more lows caught; 32% is the model's validated cut-off.
+static const Level s_hypo_levels[] = {
+  {50, "Fewest alerts"},
+  {40, "Fewer alerts"},
+  {32, "Default"},
+  {20, "Most lows caught"},
+};
+static const LevelList s_hypo_level_list = {
+  s_hypo_levels,
+  ARRAY_LENGTH(s_hypo_levels),
+  minimed_settings_get_hypo_treat_pct,
+  minimed_settings_set_hypo_treat_pct,
+};
+
 static const ToggleItem s_hypo_items[] = {
   {"Enabled", true, MINIMED_FEATURE_HYPO},
   {"Alert", false, MINIMED_ALERT_HYPO_MODEL},
   {"Alert in DND", false, MINIMED_ALERT_HYPO_DND_BYPASS},
-  {"Alert and band at", false, 0, true},
+  {"Alert and band at", .levels = &s_hypo_level_list},
 };
 static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
 
@@ -577,10 +670,24 @@ static void prv_hypo_select(MinimedSakeAppData *data) {
 #endif
 
 #ifdef CONFIG_MINIMED_MEAL
+// Alerts a day on one wearer's history; 15% is the default.
+static const Level s_meal_levels[] = {
+  {21, "1 in 2 days"},
+  {15, "1 a day, default"},
+  {12, "2 a day"},
+  {10, "2-3 a day"},
+};
+static const LevelList s_meal_level_list = {
+  s_meal_levels,
+  ARRAY_LENGTH(s_meal_levels),
+  minimed_settings_get_meal_alert_pct,
+  minimed_settings_set_meal_alert_pct,
+};
+
 static const ToggleItem s_meal_items[] = {
   {"Enabled", true, MINIMED_FEATURE_MEAL},
   {"Alert", false, MINIMED_ALERT_MEAL},
-  {"Alert at", false, 0, false, false, true},
+  {"Alert at", .levels = &s_meal_level_list},
 };
 static const ToggleList s_meal = {s_meal_items, ARRAY_LENGTH(s_meal_items)};
 
@@ -605,7 +712,7 @@ static void prv_meal_select(MinimedSakeAppData *data) {
 #ifdef CONFIG_MINIMED_PREDICTOR
 static const ToggleItem s_predictor_items[] = {
   {"Enabled", true, MINIMED_FEATURE_PREDICTOR},
-  {"Reset score", false, 0, false, true},
+  {"Reset score", .is_reset_score = true},
 };
 static const ToggleList s_predictor = {s_predictor_items, ARRAY_LENGTH(s_predictor_items)};
 
@@ -755,6 +862,8 @@ static void prv_handle_init(void) {
                   (WindowHandlers){.load = prv_stats_load, .unload = prv_stats_unload});
   prv_window_init(&data->toggle.window, WINDOW_NAME("MiniMed Toggles"), &data->toggle,
                   (WindowHandlers){.load = prv_toggle_load, .unload = prv_toggle_unload});
+  prv_window_init(&data->toggle.level.window, WINDOW_NAME("MiniMed Levels"), &data->toggle.level,
+                  (WindowHandlers){.load = prv_level_load, .unload = prv_level_unload});
   prv_window_init(&data->window, WINDOW_NAME("MiniMed App"), data,
                   (WindowHandlers){
                     .load = prv_root_load,
