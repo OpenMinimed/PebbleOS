@@ -57,6 +57,14 @@ static void prv_collect_others_cb(const struct pbl_bt_bond_info *info, void *use
 }
 
 static void prv_delete_others(const ble_addr_t *keep) {
+#ifdef CONFIG_MINIMED_SAKE
+  // The pump's bond is not a gateway competing for the single-bond slot. When it is the one
+  // kept - the PRF mirror holds the last bond written, which may be the pump's - deleting the
+  // others would delete the phone bond. Both bonds are legitimate; keep both.
+  if (minimed_sake_addr_is_pump(keep)) {
+    return;
+  }
+#endif
   struct others others = {
     .keep = keep,
   };
