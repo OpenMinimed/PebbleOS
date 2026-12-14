@@ -295,12 +295,76 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
   }
 }
 
-int32_t minimed_stats_tank_minutes(const MinimedStatsSummary *s, int32_t reservoir_mu) {
-  const uint32_t total_cu = s->basal_cu + s->bolus_cu;
-  if (reservoir_mu < 0 || total_cu == 0 || s->ins_cov < 25) {
+int32_t minimed_stats_tank_minutes(MinimedStats *st, uint32_t now, int32_t reservoir_mu) {
+  if (reservoir_mu < 0 || now == 0 || !st->ins_have || st->ins_since == 0 || st->ins_since >= now) {
     return MINIMED_STATS_TANK_UNKNOWN;
   }
-  const uint32_t per_day_cu = total_cu * 100u / s->ins_cov;
-  // milli-units over 0.01 U a day, in minutes: mu / (10 * cu) days * 1440
-  return (int32_t)((uint32_t)reservoir_mu * 144u / per_day_cu);
+  prv_count_rate(st, now);
+  const uint32_t covered = now - st->ins_since;
+  const uint32_t cov = covered >= MINIMED_STATS_WINDOW_SECS
+                           ? 100
+                           : covered * 100 / MINIMED_STATS_WINDOW_SECS;
+  if (cov < 25) {
+    return MINIMED_STATS_TANK_UNKNOWN;
+  }
+
+  // The insulin of each hour of the day over the covered part of the last 24 hours: four
+  // 15-minute slots make an hour window.
+  uint32_t hour_cu[24] = {0};
+  uint8_t hour_slots[24] = {0};
+  uint32_t total_cu = 0;
+  const uint32_t now_ins = now / MINIMED_STATS_INS_SECS;
+  const uint32_t first_slot =
+      now_ins >= MINIMED_STATS_INS_SLOTS ? now_ins - MINIMED_STATS_INS_SLOTS : 0;
+  for (uint32_t slot = first_slot; slot < now_ins; slot++) {
+    if (slot * MINIMED_STATS_INS_SECS < st->ins_since) {
+      continue;
+    }
+    const uint32_t hour = (slot / 4) % 24;
+    hour_slots[hour]++;
+    // A slot past the newest add has no insulin in it, and the oldest slot in the window may
+    // already be overwritten by the current one: both count as a slot, without a reading.
+    if (slot > st->ins_head || slot + MINIMED_STATS_INS_SLOTS <= st->ins_head) {
+      continue;
+    }
+    const uint32_t idx = slot % MINIMED_STATS_INS_SLOTS;
+    const uint32_t cu = (uint32_t)st->basal[idx] + st->bolus[idx];
+    hour_cu[hour] += cu;
+    total_cu += cu;
+  }
+  if (total_cu == 0) {
+    return MINIMED_STATS_TANK_UNKNOWN;
+  }
+
+  // An hour the window does not cover in full, or one without any use in it, costs the day
+  // average scaled up from what is covered, so the walk always spends something.
+  uint32_t fallback_cu = (total_cu * 100 / cov + 12) / 24;
+  if (fallback_cu == 0) {
+    fallback_cu = 1;
+  }
+  for (uint32_t h = 0; h < 24; h++) {
+    if (hour_slots[h] != 4 || hour_cu[h] == 0) {
+      hour_cu[h] = fallback_cu;
+    }
+  }
+
+  // Walk forward: the rest of this hour first, then whole hours, the same hours again next day.
+  uint64_t remaining_mu = (uint32_t)reservoir_mu;
+  uint64_t elapsed_secs = 0;
+  uint32_t hour = (now / 3600) % 24;
+  uint32_t block_secs = 3600 - (now % 3600);
+  for (uint32_t block = 0; block < 24 * 366; block++) {
+    // 0.01 U is 10 milli-units; scale the hour to the part of it still ahead.
+    const uint32_t block_mu = (uint32_t)((uint64_t)hour_cu[hour] * 10 * block_secs / 3600);
+    if (remaining_mu > block_mu) {
+      remaining_mu -= block_mu;
+      elapsed_secs += block_secs;
+    } else {
+      const uint64_t frac_secs = block_mu > 0 ? remaining_mu * block_secs / block_mu : block_secs;
+      return (int32_t)((elapsed_secs + frac_secs) / 60);
+    }
+    hour = (hour + 1) % 24;
+    block_secs = 3600;
+  }
+  return MINIMED_STATS_TANK_UNKNOWN;
 }
