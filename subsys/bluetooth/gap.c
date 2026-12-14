@@ -137,6 +137,18 @@ static int prv_handle_repeat_pairing(const struct ble_gap_event *event) {
 
   return BLE_GAP_REPEAT_PAIRING_RETRY;
 #else
+#ifdef CONFIG_MINIMED_SAKE
+  // The pump only does legacy Just Works pairing, which leaves repeat pairing off compile-time.
+  // Without it a stale pump bond loops in connect/terminate(0x13); with it the bond is dropped
+  // and pairing retries, as the phone's does above.
+  struct ble_gap_conn_desc desc;
+  if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0 &&
+      minimed_sake_conn_is_pump(event->repeat_pairing.conn_handle, &desc.peer_id_addr)) {
+    PBL_LOG_INFO("Repeat pairing (pump): deleting stored peer keys and retrying");
+    ble_store_util_delete_peer(&desc.peer_id_addr);
+    return BLE_GAP_REPEAT_PAIRING_RETRY;
+  }
+#endif
   PBL_LOG_WRN("Repeat pairing ignored");
   return BLE_GAP_REPEAT_PAIRING_IGNORE;
 #endif
