@@ -24,6 +24,9 @@ static PBL_DELAYED_WORK_DEFINE(s_work, prv_work_fn);
 static struct ble_gap_event_listener s_listener;
 static const struct pbl_bt_adv_config *s_config;
 static uint8_t s_connections;
+#ifdef CONFIG_MINIMED_SAKE
+static bool s_adv_fail_logged;
+#endif
 static const struct pbl_bt_adv *s_airing;
 static bool s_airing_short;
 static uint64_t s_churn_window_start;
@@ -149,12 +152,25 @@ static void prv_update(void) {
   prv_silence();
   rc = prv_air(adv, short_interval);
   if (rc != 0) {
+#ifdef CONFIG_MINIMED_SAKE
+    // Both links up: the connection pool is full and this retry repeats every second. Log once
+    // per failure episode, like the old advertising scheduler did. The retry itself is
+    // load-bearing: it puts the advert back on air the moment a slot frees.
+    if (!s_adv_fail_logged) {
+      s_adv_fail_logged = true;
+      PBL_LOG_ERR("Could not advertise (%d)", rc);
+    }
+#else
     PBL_LOG_ERR("Could not advertise (%d)", rc);
+#endif
     pbl_delayed_work_reschedule(&pbl_sys_workq, &s_work,
                                 PBL_TICKS(PBL_MIN(next - now, (uint64_t)RETRY_S * PBL_TICK_HZ)));
     return;
   }
 
+#ifdef CONFIG_MINIMED_SAKE
+  s_adv_fail_logged = false;
+#endif
   PBL_LOG_DBG("Advertising at the %s interval", short_interval ? "short" : "long");
   prv_set_airing(adv, short_interval);
 }
