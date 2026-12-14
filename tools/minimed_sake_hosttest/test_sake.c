@@ -991,24 +991,56 @@ static void section_expiry_alert(void) {
 }
 
 static void section_tank_minutes(void) {
-  MinimedStatsSummary s = {.basal_cu = 2000, .bolus_cu = 1000, .ins_cov = 100}; // 30 U a day
-  check("a 90 U tank at 30 U a day lasts 3 days",
-        minimed_stats_tank_minutes(&s, 90000) == 3 * 24 * 60);
+  static MinimedStats st;
+  const uint32_t t0 = 1796000000u;
+  const uint32_t d0 = t0 - t0 % 86400; // a midnight: hour windows start here
+  const uint32_t now = d0 + 86400;
+
+  // 1.25 U in every hour, all day: 30 U a day, the same at any hour.
+  minimed_stats_reset(&st);
+  minimed_stats_set_insulin_since(&st, d0);
+  for (uint32_t h = 0; h < 24; h++) {
+    minimed_stats_add_bolus(&st, d0 + h * 3600 + 1800, 1.25f);
+  }
+  check("a 90 U tank at 30 U a day lasts 3 days", minimed_stats_tank_minutes(&st, now, 90000) == 3 * 24 * 60);
   check("meals count: the bolus part is in the rate",
-        minimed_stats_tank_minutes(&s, 15000) == 12 * 60);
-  s.ins_cov = 50; // half a day loaded: scaled up to the full day
+        minimed_stats_tank_minutes(&st, now, 15000) == 12 * 60);
+  check("an empty tank lasts no time", minimed_stats_tank_minutes(&st, now, 0) == 0);
+  check("no reservoir is unknown", minimed_stats_tank_minutes(&st, now, -1) == MINIMED_STATS_TANK_UNKNOWN);
+
+  // Quiet nights (0.5 U/h, 00:00-05:00), busy days (1.5 U/h): also 30 U a day in all.
+  minimed_stats_reset(&st);
+  minimed_stats_set_insulin_since(&st, d0);
+  for (uint32_t h = 0; h < 24; h++) {
+    minimed_stats_add_bolus(&st, d0 + h * 3600 + 1800, h < 6 ? 0.5f : 1.5f);
+  }
+  // 16 U from midnight: 3 U for the night, then 13 U at 1.5 U/h is 8 h 40 min more. A flat day
+  // rate would say 16 / (30 / 24) = 12.8 h.
+  check("night hours are charged at the night rate",
+        minimed_stats_tank_minutes(&st, now, 16000) == 14 * 60 + 40);
+  // Half past midnight: the rest of the night hour is charged pro rata.
+  check("the rest of the current hour is charged pro rata",
+        minimed_stats_tank_minutes(&st, now + 1800, 250) == 30);
+
+  // Half a day loaded, 30 U in it: the rate scales up to 60 U a day.
+  minimed_stats_reset(&st);
+  minimed_stats_set_insulin_since(&st, now - 43200);
+  for (uint32_t h = 12; h < 24; h++) {
+    minimed_stats_add_bolus(&st, d0 + h * 3600, 2.5f);
+  }
   check("less than a day of history is scaled up",
-        minimed_stats_tank_minutes(&s, 90000) == 3 * 24 * 60 / 2);
-  s.ins_cov = 24;
+        minimed_stats_tank_minutes(&st, now, 90000) == 36 * 60);
+
+  minimed_stats_reset(&st);
+  minimed_stats_set_insulin_since(&st, now - 20000);
+  minimed_stats_add_bolus(&st, now - 3600, 1.25f);
   check("under a quarter of a day is unknown",
-        minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
-  s.ins_cov = 100;
-  check("no insulin or no reservoir is unknown",
-        minimed_stats_tank_minutes(&s, -1) == MINIMED_STATS_TANK_UNKNOWN);
-  s.basal_cu = 0;
-  s.bolus_cu = 0;
+        minimed_stats_tank_minutes(&st, now, 90000) == MINIMED_STATS_TANK_UNKNOWN);
+
+  minimed_stats_reset(&st);
+  minimed_stats_set_insulin_since(&st, d0);
   check("no insulin in the window is unknown",
-        minimed_stats_tank_minutes(&s, 90000) == MINIMED_STATS_TANK_UNKNOWN);
+        minimed_stats_tank_minutes(&st, now, 90000) == MINIMED_STATS_TANK_UNKNOWN);
 }
 
 // A record with a given sequence number: type 0xf005, offset 0, `extra` data bytes.

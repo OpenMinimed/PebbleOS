@@ -1664,9 +1664,9 @@ static void prv_tank_alert_if_due(uint32_t now) {
   MinimedStatsSummary day;
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_summary(&s_stats, now, &day);
+  const int32_t tank_min = minimed_stats_tank_minutes(&s_stats, now, s_stats_reservoir_mu);
   pbl_mutex_unlock(&s_stats_lock);
   // Half a day of insulin at least, or a night of basal alone gives a wrong rate.
-  const int32_t tank_min = minimed_stats_tank_minutes(&day, s_stats_reservoir_mu);
   if (tank_min == MINIMED_STATS_TANK_UNKNOWN || day.ins_cov < TANK_ALERT_MIN_COVERAGE) {
     return;
   }
@@ -2990,6 +2990,9 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   memset(out, 0, sizeof(*out));
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_summary(&s_stats, now, &out->day);
+  const int32_t tank_min = s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0
+                               ? minimed_stats_tank_minutes(&s_stats, now, s_stats_reservoir_mu)
+                               : MINIMED_STATS_TANK_UNKNOWN;
   pbl_mutex_unlock(&s_stats_lock);
   out->pump_batt_pct = s_pump_batt_pct;
   out->gst_batt_pct = s_gst_batt_pct;
@@ -3016,6 +3019,6 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   }
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;
-    out->tank_min = minimed_stats_tank_minutes(&out->day, s_stats_reservoir_mu);
+    out->tank_min = tank_min;
   }
 }
