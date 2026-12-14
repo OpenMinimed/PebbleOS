@@ -112,8 +112,28 @@ void bt_pairability_use_for_period(uint16_t duration_secs) {
   prv_schedule_evaluation();
 }
 
+#ifdef CONFIG_MINIMED_SAKE
+extern bool minimed_sake_addr_is_pump(const ble_addr_t *addr);
+
+static void prv_gateway_bond_cb(const struct pbl_bt_bond_info *info, void *user_data) {
+  bool *found = user_data;
+  if (!minimed_sake_addr_is_pump(&info->addr)) {
+    *found = true;
+  }
+}
+#endif
+
 void bt_pairability_update_due_to_bonding_change(void) {
+#ifdef CONFIG_MINIMED_SAKE
+  // The pump's bond alone must not make the watch unpairable: pairability is about not having
+  // a phone (gateway) bond yet. With only the pump bonded, the watch must still advertise for
+  // a first phone pairing.
+  bool has_gateway_bond = false;
+  pbl_bt_foreach_bond(prv_gateway_bond_cb, &has_gateway_bond);
+  const bool unbonded = !has_gateway_bond;
+#else
   const bool unbonded = (pbl_bt_bond_count() == 0);
+#endif
 
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   if (unbonded != s_unbonded_ref) {
