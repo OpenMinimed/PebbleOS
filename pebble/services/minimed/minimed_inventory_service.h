@@ -43,7 +43,8 @@ uint8_t minimed_inv_book(uint8_t place, uint8_t item_mask);
 //! Drop the pending uses of the items in the mask.
 void minimed_inv_skip(uint8_t item_mask);
 
-//! Ask again where to take the pending supplies from, if any are pending.
+//! Ask again where to take the pending supplies from, if any are pending. The window opens
+//! without a vibration: the user asked for it, or just answered the previous question.
 void minimed_inv_ask(void);
 
 #else
