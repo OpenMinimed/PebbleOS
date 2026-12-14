@@ -58,9 +58,13 @@ static void prv_store(void) {
   launcher_task_add_callback(prv_store_cb, NULL);
 }
 
-// On the launcher task.
+// On the launcher task. A pump event alerts; a user who asked for the window does not.
 static void prv_ask_cb(void *unused) {
-  minimed_inventory_popup_push();
+  minimed_inventory_popup_push(false);
+}
+
+static void prv_ask_alert_cb(void *unused) {
+  minimed_inventory_popup_push(true);
 }
 
 static void prv_event(uint8_t item_mask, const char *what) {
@@ -76,7 +80,7 @@ static void prv_event(uint8_t item_mask, const char *what) {
   }
   PBL_LOG_INFO("minimed: inventory: %s", what);
   prv_store();
-  launcher_task_add_callback(prv_ask_cb, NULL);
+  launcher_task_add_callback(prv_ask_alert_cb, NULL);
 }
 
 void minimed_inv_load(void) {
