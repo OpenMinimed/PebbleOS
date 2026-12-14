@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Pal Marci */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-// A stand-in pump link for boards with no radio (CONFIG_BT_HCI_FAKE, i.e. QEMU). The real SAKE
+// A stand-in pump link for boards with no radio (CONFIG_NIMBLE_HCI_FAKE, i.e. QEMU). The real SAKE
 // service and advertising hooks run on the NimBLE host as usual, but no connection can ever come
 // up, so this replaces the GATT transport and the cipher. It only exists to boot the MiniMed task
 // in the emulator and let the session's setup and timers run, not to simulate the pump: the link

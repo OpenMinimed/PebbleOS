@@ -12,7 +12,7 @@
 
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/heap.h>
-#include <pbl/services/time.h>
+#include <pebble/services/time.h>
 #include <pbl/kernel/malloc.h>
 #include "minimed_annunciation.h"
 #include "minimed_carb_store.h"

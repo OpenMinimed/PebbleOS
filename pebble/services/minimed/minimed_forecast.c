@@ -10,7 +10,7 @@
 
 #include "kernel/event_loop.h"
 #include <pbl/kernel/time.h>
-#include <pbl/services/time.h>
+#include <pebble/services/time.h>
 #include <pbl/settings/settings.h>
 #include "minimed_hypo_check.h"
 #include "minimed_meal_check.h"

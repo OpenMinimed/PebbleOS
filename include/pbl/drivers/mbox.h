@@ -119,7 +119,6 @@ void pbl_mbox_free(const struct pbl_mbox_chan *chan);
  */
 int pbl_mbox_send(const struct pbl_mbox_chan *chan, const void *msg);
 
-=======
 /**
  * @brief Ring again a doorbell the remote has not taken.
  *

@@ -5,9 +5,9 @@
 
 #include <pbl/kernel/time.h>
 #include "kernel/event_loop.h"
-#include "pbl/services/notifications/notifications.h"
-#include "pbl/services/timeline/timeline.h"
-#include "pbl/services/timeline/timeline_resources.h"
+#include "pebble/services/notifications/notifications.h"
+#include "pebble/services/timeline/timeline.h"
+#include "pebble/services/timeline/timeline_resources.h"
 #include "popups/notifications/notification_window.h"
 
 #include <string.h>

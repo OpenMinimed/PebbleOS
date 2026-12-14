@@ -5,13 +5,12 @@
 
 #ifdef CONFIG_MINIMED_SAKE
 
-#include "comm/ble/gap_le_advert.h"
 #include "kernel/event_loop.h"
-#include <pbl/services/evented_timer.h>
+#include <pebble/services/evented_timer.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include "pbl/logging/logging.h"
-#include "pbl/services/bluetooth/bluetooth_ctl.h"
+#include "pebble/services/bluetooth/bluetooth_ctl.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -153,7 +152,6 @@ void minimed_sake_watchdog_retoggle(void) {
   minimed_sake_clear_link_state(); // a stale pump handle must not alias (and swallow) a phone link
   minimed_sake_pump_advert_stop();
   minimed_sake_sender_set_mode(false);
-  gap_le_advert_set_allow_advert_while_connected(false);
   bt_ctl_reset_bluetooth();
 }
 
@@ -179,10 +177,9 @@ static void prv_arm_auto_dual(void *data) {
 
 // Called by bluetooth_ctl.c once the whole Bluetooth stack is up. The advert half of the DUAL
 // re-arm has to happen here, not in minimed_sake_service_init: that one runs inside
-// bt_driver_start, and gap_le_init() -> gap_le_advert_init() runs right after it and resets
-// s_jobs, s_current and s_allow_advert_while_connected. A job scheduled any earlier is thrown
-// away -- gap_le_advert_schedule frees it outright while the module is deinitialised -- so after a
-// stack restart the pump had no advert at all and could never reconnect.
+// pbl_bt_start, and bt_advertising_init() runs right after it and disables every advert in the
+// config. Anything enabled any earlier is thrown away -- so after a stack restart the pump had
+// no advert at all and could never reconnect.
 void minimed_sake_bt_started(void) {
 #if CONFIG_MINIMED_AUTO_DUAL_SECS > 0
   if (!s_auto_dual_armed) {
@@ -193,7 +190,6 @@ void minimed_sake_bt_started(void) {
   if (minimed_sake_get_mode() != MinimedSakeModeDual) {
     return;
   }
-  gap_le_advert_set_allow_advert_while_connected(true);
   minimed_sake_pump_advert_start();
   minimed_sake_log_evt("BT up -> re-arm DUAL adv");
 }
@@ -207,7 +203,6 @@ static void prv_toggle_mode(void) {
     minimed_sake_cache_gateway_addr(); // so a reconnecting phone isn't mistaken for the pump
     minimed_sake_apply_sm_config(minimed_sake_pump_pairing_window());
     minimed_sake_sender_set_mode(true);                   // open the loopback watchface session
-    gap_le_advert_set_allow_advert_while_connected(true); // keep advertising for the pump
     minimed_sake_pump_advert_start();                     // the pump's own fast advert job
   } else {
     // NORMAL is the complete kill switch: tear the Bluetooth stack fully down and bring it back
@@ -220,7 +215,6 @@ static void prv_toggle_mode(void) {
     minimed_sake_apply_sm_config(false);
     minimed_sake_pump_advert_stop();
     minimed_sake_sender_set_mode(false);
-    gap_le_advert_set_allow_advert_while_connected(false);
     bt_ctl_reset_bluetooth();
   }
 }

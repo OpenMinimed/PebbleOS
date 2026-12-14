@@ -66,7 +66,7 @@ static const ToggleItem s_pump_alert_items[] = {
   {"Low", false, MINIMED_ALERT_LOW},
   {"Other", false, MINIMED_ALERT_OTHER},
 };
-static const ToggleList s_pump_alerts = {s_pump_alert_items, ARRAY_LENGTH(s_pump_alert_items)};
+static const ToggleList s_pump_alerts = {s_pump_alert_items, PBL_ARRAY_SIZE(s_pump_alert_items)};
 
 typedef struct {
   Window window;
@@ -640,7 +640,7 @@ static const Level s_hypo_levels[] = {
 };
 static const LevelList s_hypo_level_list = {
   s_hypo_levels,
-  ARRAY_LENGTH(s_hypo_levels),
+  PBL_ARRAY_SIZE(s_hypo_levels),
   minimed_settings_get_hypo_treat_pct,
   minimed_settings_set_hypo_treat_pct,
 };
@@ -651,7 +651,7 @@ static const ToggleItem s_hypo_items[] = {
   {"Alert in DND", false, MINIMED_ALERT_HYPO_DND_BYPASS},
   {"Alert and band at", .levels = &s_hypo_level_list},
 };
-static const ToggleList s_hypo = {s_hypo_items, ARRAY_LENGTH(s_hypo_items)};
+static const ToggleList s_hypo = {s_hypo_items, PBL_ARRAY_SIZE(s_hypo_items)};
 
 // The hypo model reads the forecast's window, so it cannot run without it.
 static const char *prv_hypo_subtitle(MinimedSakeAppData *data) {
@@ -679,7 +679,7 @@ static const Level s_meal_levels[] = {
 };
 static const LevelList s_meal_level_list = {
   s_meal_levels,
-  ARRAY_LENGTH(s_meal_levels),
+  PBL_ARRAY_SIZE(s_meal_levels),
   minimed_settings_get_meal_alert_pct,
   minimed_settings_set_meal_alert_pct,
 };
@@ -689,7 +689,7 @@ static const ToggleItem s_meal_items[] = {
   {"Alert", false, MINIMED_ALERT_MEAL},
   {"Alert at", .levels = &s_meal_level_list},
 };
-static const ToggleList s_meal = {s_meal_items, ARRAY_LENGTH(s_meal_items)};
+static const ToggleList s_meal = {s_meal_items, PBL_ARRAY_SIZE(s_meal_items)};
 
 // The detector reads the forecast's window, so it cannot run without it.
 static const char *prv_meal_subtitle(MinimedSakeAppData *data) {
@@ -714,7 +714,7 @@ static const ToggleItem s_predictor_items[] = {
   {"Enabled", true, MINIMED_FEATURE_PREDICTOR},
   {"Reset score", .is_reset_score = true},
 };
-static const ToggleList s_predictor = {s_predictor_items, ARRAY_LENGTH(s_predictor_items)};
+static const ToggleList s_predictor = {s_predictor_items, PBL_ARRAY_SIZE(s_predictor_items)};
 
 static const char *prv_predictor_subtitle(MinimedSakeAppData *data) {
   return minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR) ? "On" : "Off";
@@ -777,7 +777,7 @@ static const RootItem s_root_items[] = {
 };
 
 static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return ARRAY_LENGTH(s_root_items);
+  return PBL_ARRAY_SIZE(s_root_items);
 }
 
 // A chevron at the right edge of a row that opens a list of settings.

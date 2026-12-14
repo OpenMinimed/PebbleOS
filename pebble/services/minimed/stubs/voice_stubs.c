@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <pbl/services/voice/voice.h>
+#include <pebble/services/voice/voice.h>
 
 #include <pbl/kernel/syscall.h>
 

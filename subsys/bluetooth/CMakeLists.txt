@@ -7,7 +7,7 @@ add_subdirectory(clients)
 set(excludes)
 if(NOT CONFIG_MINIMED_SAKE)
   list(APPEND excludes minimed_fake_pump.c minimed_sake_service.c minimed_transport_nimble.c)
-elseif(CONFIG_BT_HCI_FAKE)
+elseif(CONFIG_NIMBLE_HCI_FAKE)
   # No radio (QEMU): a stand-in link drives the MiniMed task instead of the NimBLE transport.
   list(APPEND excludes minimed_transport_nimble.c)
 else()

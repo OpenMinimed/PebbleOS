@@ -4,7 +4,6 @@
 #include "minimed_sake_sender.h"
 
 #include "applib/app_message/app_message_internal.h"
-#include "comm/bt_lock.h"
 #include <pbl/kernel/time.h>
 #include "kernel/event_loop.h"
 #include "minimed_glucose_announce.h"
@@ -157,6 +156,18 @@ static bool s_dirty;
 #define PUSH_COALESCE_MS 150
 static uint32_t s_last_push_ticks;
 
+// The comm layer's global bt_lock is gone with that layer; the loopback session's open, close,
+// and inject are serialized by this lock instead.
+static PBL_MUTEX_DEFINE(s_lock);
+
+static void prv_lock(void) {
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+}
+
+static void prv_unlock(void) {
+  pbl_mutex_unlock(&s_lock);
+}
+
 // The one outbound frame: [struct pbl_pp_header][AppMessagePush ... dictionary]. Static rather
 // than two nested stack buffers -- with the graph blob that pair came to ~500 B of KernelMain
 // stack. Every writer runs on KernelMain, so there is no concurrent use to guard against.
@@ -218,15 +229,6 @@ static void prv_send_next(struct pbl_pp_session *session) {
 static void prv_reset(struct pbl_pp_session *session) {
 }
 
-static void prv_set_responsiveness(struct pbl_pp_session *session, enum pbl_bt_consumer consumer,
-                                              enum pbl_bt_response_time_state state,
-                                              uint16_t max_period_secs,
-                                              pbl_bt_responsiveness_granted_cb_t granted_handler) {
-  if (granted_handler) {
-    launcher_task_add_callback((void (*)(void *))granted_handler, NULL);
-  }
-}
-
 // Which app this loopback speaks for. prv_get_app_session matches sessions against the foreground
 // app's UUID, so whatever we return here decides whose outbound AppMessages reach us. Without a
 // match the watchface's launch/reconnect ready ping falls back to the phone's Hybrid session --
@@ -252,18 +254,12 @@ static const Uuid *prv_claimed_uuid(void) {
   return &md->uuid;
 }
 
-// Never any app's UUID: the session is picked by minimed_sake_sender_get_session(), not by the
-// fallback rules of pbl_pp_session_get_app().
-static const Uuid s_loopback_uuid = {0x4d, 0x69, 0x6e, 0x69, 0x4d, 0x65, 0x64, 0x4c,
-                                     0x6f, 0x6f, 0x70, 0x62, 0x61, 0x63, 0x6b, 0x01};
-
 static const struct pbl_pp_transport s_loopback_transport = {
   .name = "MiniMed",
   .priority = 0U,
   .shared = true,
   .send_next = prv_send_next,
   .reset = prv_reset,
-  .set_responsiveness = prv_set_responsiveness,
 };
 
 struct pbl_pp_session *minimed_sake_sender_get_session(void) {
@@ -287,11 +283,11 @@ static void prv_inject(uint16_t payload_len) {
   hdr->length = pbl_cpu_to_be16(payload_len);
   hdr->endpoint_id = pbl_cpu_to_be16(APP_MESSAGE_ENDPOINT_ID);
 
-  bt_lock();
+  prv_lock();
   if (s_session) {
     pbl_pp_session_receive(s_session, s_frame, sizeof(*hdr) + payload_len);
   }
-  bt_unlock();
+  prv_unlock();
 }
 
 // KernelMain only. Push the stored data to the target watchface. Delivery silently no-ops when
@@ -657,12 +653,12 @@ static void prv_set_mode_cb(void *ctx) {
     app_install_register_callback(&s_app_install_node);
     s_app_install_registered = true;
   }
-  bt_lock();
+  prv_lock();
   if (open && !s_session) {
-    // PBL_PP_DESTINATION_APP (not Hybrid): opening a system session closes the existing one, which
-    // would evict the real phone session. In DUAL mode both must coexist.
-    s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_APP,
-                                    &s_loopback_uuid);
+    // Hybrid on a shared transport: opening it does not close the phone's session, and
+    // app_session_get_current() picks this one for a claimed watchface in DUAL mode (see
+    // minimed_sake_sender_get_session). In DUAL mode both must coexist.
+    s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_HYBRID);
     if (s_session) {
       pbl_pp_session_set_capabilities(s_session, PBL_PP_CAP_APP_MESSAGE_8K);
     }
@@ -671,7 +667,7 @@ static void prv_set_mode_cb(void *ctx) {
     pbl_pp_session_close(s_session);
     s_session = NULL;
   }
-  bt_unlock();
+  prv_unlock();
 }
 
 // -- Public API ---------------------------------------------------------------------------------

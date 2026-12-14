@@ -15,8 +15,8 @@
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
-#include <pbl/services/clock.h>
-#include <pbl/services/time.h>
+#include <pebble/services/clock.h>
+#include <pebble/services/time.h>
 #include <pbl/settings/settings.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);

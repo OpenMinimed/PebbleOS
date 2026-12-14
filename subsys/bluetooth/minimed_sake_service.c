@@ -14,7 +14,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#ifdef CONFIG_BT_HCI_FAKE
+#ifdef CONFIG_NIMBLE_HCI_FAKE
 #include "minimed_fake_pump.h"
 #endif
 #include "kernel/event_loop.h"
@@ -202,6 +202,9 @@ static bool s_pump_adv_slice_on;
 
 extern bool bt_link_is_connected(void);
 
+static void prv_pump_adv_rotate_work_fn(struct pbl_work *work);
+static PBL_DELAYED_WORK_DEFINE(s_pump_adv_rotate_work, prv_pump_adv_rotate_work_fn);
+
 static void prv_pump_adv_rotate_work_fn(struct pbl_work *work) {
   if (minimed_sake_get_mode() != MinimedSakeModeDual) {
     return;
@@ -225,10 +228,8 @@ static void prv_pump_adv_rotate_work_fn(struct pbl_work *work) {
     pbl_bt_adv_enable(&minimed_sake_adv, PUMP_ADVERT_FAST_DURATION_SECS);
     s_pump_adv_slice_on = true;
   }
-  pbl_delayed_work_schedule_next(work, pbl_ms_to_ticks(1000));
+  pbl_delayed_work_schedule_next(&s_pump_adv_rotate_work, pbl_ms_to_ticks(1000));
 }
-
-static PBL_DELAYED_WORK_DEFINE(s_pump_adv_rotate_work, prv_pump_adv_rotate_work_fn);
 
 static void prv_pump_advert_rebuild(void) {
   if (minimed_sake_get_mode() != MinimedSakeModeDual) {
@@ -563,7 +564,7 @@ void minimed_sake_handle_subscribe(uint16_t conn_handle, uint16_t attr_handle, b
 }
 
 // The stand-in link (minimed_fake_pump.c) has no handshake and brings its own cipher.
-#ifndef CONFIG_BT_HCI_FAKE
+#ifndef CONFIG_NIMBLE_HCI_FAKE
 bool minimed_sake_decrypt(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t out_cap,
                           uint16_t *out_len) {
   if (!s_keydb_ok || !sake_server_is_complete(&s_server)) {
@@ -590,7 +591,7 @@ bool minimed_sake_encrypt(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t 
   *out_len = (uint16_t)(n + 3); // SeqCrypt appends a 1-byte counter + 2-byte MAC
   return true;
 }
-#endif // !CONFIG_BT_HCI_FAKE
+#endif // !CONFIG_NIMBLE_HCI_FAKE
 
 uint8_t minimed_sake_build_adv(uint8_t *buf, uint8_t buf_len) {
   // Flags: LE General Discoverable + BR/EDR not supported.
@@ -923,7 +924,7 @@ int minimed_sake_service_init(void) {
   }
   PBL_LOG_INFO("minimed: service registered (MiniMed)");
   minimed_sake_report(MinimedSakeStageAdvertising);
-#ifdef CONFIG_BT_HCI_FAKE
+#ifdef CONFIG_NIMBLE_HCI_FAKE
   minimed_fake_pump_start();
 #endif
   return 0;

@@ -11,7 +11,7 @@
 #include <string.h>
 
 #include <pbl/kernel/malloc.h>
-#include <pbl/services/light.h>
+#include <pebble/services/light.h>
 
 #include <applib/ui/ui.h>
 #include <applib/ui/vibes.h>
