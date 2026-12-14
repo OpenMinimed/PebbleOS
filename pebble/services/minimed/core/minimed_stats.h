@@ -100,7 +100,10 @@ void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts);
 void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out);
 
 #define MINIMED_STATS_TANK_UNKNOWN INT32_MIN
-//! Minutes the reservoir lasts, if it keeps using what the last 24 hours used (basal and bolus
-//! together, so meals are in it). A window with less than a day of insulin is scaled up, but not
+//! Minutes the reservoir lasts, walked forward in hour windows. Each future hour is charged what
+//! the same hour used in the last 24 hours (basal and bolus together, so meals are in it), so a
+//! night hour costs the night rate and a meal hour the meal rate. An hour with no full window
+//! behind it, or no use in it, is charged the day average instead. Hours repeat day after day
+//! until the reservoir runs out. A window with less than a day of insulin is scaled up, but not
 //! from under a quarter of a day. MINIMED_STATS_TANK_UNKNOWN when it cannot be told.
-int32_t minimed_stats_tank_minutes(const MinimedStatsSummary *s, int32_t reservoir_mu);
+int32_t minimed_stats_tank_minutes(MinimedStats *st, uint32_t now, int32_t reservoir_mu);
