@@ -6,6 +6,7 @@
 #ifdef CONFIG_MINIMED_INVENTORY
 
 #include "applib/app_malloc.h"
+#include "applib/app_timer.h"
 #include "applib/ui/selection_layer.h"
 #include "applib/ui/ui.h"
 #include "minimed_inventory_service.h"
@@ -23,7 +24,11 @@ typedef struct {
   MenuLayer detail_menu;
   MinimedInventory inv; //!< a copy, refreshed whenever a window shows or the stock changes
   uint8_t place;        //!< the place of the detail window, MINIMED_INV_NO_PLACE for the totals
+  AppTimer *timer;      //!< list refresh timer
 } InventoryUi;
+
+// Like the root menu of the MiniMed app: redraw each second while the list shows.
+#define INV_LIST_REFRESH_MS 1000
 
 static void prv_init_menu(MenuLayer *menu, Window *window, void *context,
                           const MenuLayerCallbacks *callbacks) {
@@ -336,11 +341,24 @@ static void prv_list_select(MenuLayer *menu, MenuIndex *index, void *context) {
   }
 }
 
-// Also covers coming back from a detail window, whose stock may have changed.
-static void prv_list_appear(Window *window) {
-  InventoryUi *ui = window_get_user_data(window);
+static void prv_list_refresh_cb(void *context) {
+  InventoryUi *ui = context;
   minimed_inv_get(&ui->inv);
   menu_layer_reload_data(&ui->list_menu);
+  ui->timer = app_timer_register(INV_LIST_REFRESH_MS, prv_list_refresh_cb, ui);
+}
+
+// Also covers coming back from a detail window, whose stock may have changed. The booking popup
+// sits on the modal stack, so closing it brings no appear here: the timer is what keeps the copy
+// fresh behind it, and the list draws the new stock once the popup is gone.
+static void prv_list_appear(Window *window) {
+  prv_list_refresh_cb(window_get_user_data(window));
+}
+
+static void prv_list_disappear(Window *window) {
+  InventoryUi *ui = window_get_user_data(window);
+  app_timer_cancel(ui->timer);
+  ui->timer = NULL;
 }
 
 static void prv_list_load(Window *window) {
@@ -355,6 +373,9 @@ static void prv_list_load(Window *window) {
 
 static void prv_list_unload(Window *window) {
   InventoryUi *ui = window_get_user_data(window);
+  if (ui->timer != NULL) {
+    app_timer_cancel(ui->timer);
+  }
   menu_layer_deinit(&ui->list_menu);
   window_deinit(&ui->detail_window);
   app_free(ui);
@@ -368,6 +389,7 @@ void minimed_inventory_ui_push(void) {
   window_set_window_handlers(&ui->list_window, &(WindowHandlers){
                                                  .load = prv_list_load,
                                                  .appear = prv_list_appear,
+                                                 .disappear = prv_list_disappear,
                                                  .unload = prv_list_unload
                                                });
   window_init(&ui->detail_window, WINDOW_NAME("MiniMed Stock"));

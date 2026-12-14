@@ -141,7 +141,7 @@ static void prv_load(Window *window) {
   layer_add_child(&data->window.layer, status_bar_layer_get_layer(&data->status_layer));
 }
 
-void minimed_inventory_popup_push(void) {
+void minimed_inventory_popup_push(bool alert) {
   if (s_open) {
     return;
   }
@@ -174,8 +174,10 @@ void minimed_inventory_popup_push(void) {
   window_set_window_handlers(&data->window,
                              &(WindowHandlers){.load = prv_load, .unload = prv_unload});
   s_open = true;
-  light_enable_interaction();
-  vibes_short_pulse();
+  if (alert) {
+    light_enable_interaction();
+    vibes_short_pulse();
+  }
   window_stack_push(modal_manager_get_window_stack(ModalPriorityAlert), &data->window,
                     true /* animated */);
 }
