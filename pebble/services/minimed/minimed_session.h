@@ -29,7 +29,7 @@ typedef struct {
   int32_t sensor_left_min; //!< or MINIMED_STATS_UNKNOWN_MIN
   int32_t set_age_min;     //!< since the infusion set was started, or unknown
   int32_t reservoir_mu;    //!< milli-units, or MINIMED_STATS_UNKNOWN_MIN
-  int32_t tank_min;        //!< minutes the reservoir lasts at the day's insulin, or unknown
+  int32_t tank_min;        //!< minutes the reservoir lasts, in hour windows, or unknown
   uint32_t server_sync_age_s; //!< seconds since the history server last answered, or unknown
   int32_t pred_first_min;     //!< minutes until the first forecast can be scored, 0 if none waits
 } MinimedStatsView;

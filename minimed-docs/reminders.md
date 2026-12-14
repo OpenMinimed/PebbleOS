@@ -34,7 +34,9 @@ after the expiry, because the pump alarms for itself then.
 ## Tank alert
 
 The watch estimates how long the reservoir lasts from the insulin use of the last 24 hours. It
-raises the same three alerts as the sensor alert, for the estimated empty time.
+walks forward in hour windows and charges each future hour what the same hour used in the last
+24 hours, so night hours cost the night rate and meal hours the meal rate. It raises the same
+three alerts as the sensor alert, for the estimated empty time.
 
 - The estimate needs at least 50% coverage of the 24-hour window. Without it, no alert is sent.
 - The alerts re-arm when the estimate rises above 26 hours, for example after a reservoir change.
