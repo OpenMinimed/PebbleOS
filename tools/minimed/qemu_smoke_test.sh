@@ -48,8 +48,11 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":"$TREE" "${GI
   $SETUP
   git config --global --add safe.directory $TREE
   if ! grep -q '^CMAKE_HOME_DIRECTORY' $BUILD_DIR/CMakeCache.txt 2>/dev/null ||
-     ! grep -qE '^CONFIG_MINIMED_SAKE=y' $BUILD_DIR/.config 2>/dev/null; then
-    pbl configure -b $BUILD_DIR --board qemu_emery -DCONFIG_MINIMED_SAKE=y >/dev/null ||
+     ! grep -qE '^CONFIG_MINIMED_SAKE=y' $BUILD_DIR/.config 2>/dev/null ||
+     ! grep -qE '^CONFIG_BT_LOG_LEVEL_DEBUG=y' $BUILD_DIR/.config 2>/dev/null; then
+    # The checks below read debug lines of the bt module.
+    pbl configure -b $BUILD_DIR --board qemu_emery -DCONFIG_MINIMED_SAKE=y \
+      -DCONFIG_BT_LOG_LEVEL_DEBUG=y >/dev/null ||
       { echo 'CONFIGURE FAILED'; exit 1; }
   fi
   pbl build -b $BUILD_DIR >$BUILD_DIR/qemu_build.log 2>&1 ||
