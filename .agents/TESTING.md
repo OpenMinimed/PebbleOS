@@ -95,7 +95,7 @@ error. Hence: keep both slot builds on the phone and flash the one the app asks 
 
 So: **one correctly-linked bundle per slot, release build, release-form tag. Do not repack, do
 not rewrite the manifest, do not run non-release.** `minimed-build.sh` moves the annotated tag
-`RELEASE_TAG` (default `v4.47.9`) to HEAD each run, builds slot0 and slot1 separately, and verifies
+`RELEASE_TAG` (default `v4.48.9`) to HEAD each run, builds slot0 and slot1 separately, and verifies
 each is release band 0x01 with a version above stock before it is pushed (`--allow-dirty` skips that
 check). The same recipe applies to getafix.
 

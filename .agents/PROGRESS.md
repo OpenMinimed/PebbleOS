@@ -185,7 +185,7 @@ table. Essentials:
 - Build **release** (`CONFIG_RELEASE=y`) and produce ONE correctly-linked single-slot bundle per
   slot — no dual-slot repack, no manifest rewrite. `minimed-build.sh` emits `_slot0.pbz` and
   `_slot1.pbz` and shares both with `--push`.
-- Keep a **release-form annotated git tag** (default `v4.47.9`) on HEAD so the manifest versionTag
+- Keep a **release-form annotated git tag** (default `v4.48.9`) on HEAD so the manifest versionTag
   parses in the Pebble app and encodes as release band.
 - The app targets the slot NOT running (`1 - runningSlot`) and requires `firmware.slot` to match,
   so flash whichever slot bundle the app asks for — the "does not parse" that appeared after a

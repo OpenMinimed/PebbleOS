@@ -161,7 +161,7 @@ inside them are relative to the repository root:
   `build/...loghash.json` (one per slot on obelix and getafix: the dicts differ). Keep those: coredumps and flash logs from that build can only be
   decoded with them.
 - `obelix` and `getafix` must be release builds from a release-form tag, one bundle per slot; the
-  script moves `RELEASE_TAG` (default `v4.47.9`) to HEAD, then verifies release band 0x01 and a
+  script moves `RELEASE_TAG` (default `v4.48.9`) to HEAD, then verifies release band 0x01 and a
   version above the stock floor (v4.36.2). `.agents/TESTING.md` explains why every shortcut
   (repacking, manifest edits) fails.
 - `asterix` is the tight one: its build turns the voice endpoint off
