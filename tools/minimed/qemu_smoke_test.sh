@@ -29,14 +29,24 @@ else
     export PATH=/opt/pebbleos-sdk/arm-none-eabi/bin:/opt/pebbleos-sdk/qemu/bin:$PATH'
 fi
 
+# A linked worktree's git directory is outside it: the container then gets the tree and the git
+# directory at their host paths, which the .git files point at.
+TREE=/pebbleos
+GIT_MOUNT=()
+if [ -f .git ]; then
+  TREE=$PWD
+  GIT_COMMON=$(git rev-parse --path-format=absolute --git-common-dir)
+  GIT_MOUNT=(-v "$GIT_COMMON:$GIT_COMMON")
+fi
+
 mkdir -p "$BUILD_DIR"
 rm -f "$BUILD_DIR"/qemu_uart1.log "$BUILD_DIR"/qemu_uart2.log "$BUILD_DIR"/qemu_uart3.log \
   "$BUILD_DIR"/qemu_shot.ppm
-docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":/pebbleos -w /pebbleos \
-  "$IMAGE" bash -lc "
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":"$TREE" "${GIT_MOUNT[@]}" \
+  -w "$TREE" "$IMAGE" bash -lc "
   mkdir -p \$HOME
   $SETUP
-  git config --global --add safe.directory /pebbleos
+  git config --global --add safe.directory $TREE
   if ! grep -q '^CMAKE_HOME_DIRECTORY' $BUILD_DIR/CMakeCache.txt 2>/dev/null ||
      ! grep -qE '^CONFIG_MINIMED_SAKE=y' $BUILD_DIR/.config 2>/dev/null; then
     pbl configure -b $BUILD_DIR --board qemu_emery -DCONFIG_MINIMED_SAKE=y >/dev/null ||
