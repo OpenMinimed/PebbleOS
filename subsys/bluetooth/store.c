@@ -40,21 +40,21 @@ static PBL_MUTEX_DEFINE(s_lock);
 static int prv_read(int obj_type, const union ble_store_key *key, union ble_store_value *value) {
   int rc;
 
+  pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  rc = ble_store_config_read(obj_type, key, value);
+  pbl_mutex_unlock(&s_lock);
+
 #ifdef CONFIG_MINIMED_SAKE
   // Never restore the pump's SAKE Port subscription from the bond. The pump subscribes again on
   // every reconnect and that write is what starts the handshake: it raises the subscribe event
   // that sends the wake-up. Restored, the subscription makes the pump's write a no-change, which
   // NimBLE does not report, so the only wake-up goes out before the pump is ready.
-  if (obj_type == BLE_STORE_OBJ_TYPE_CCCD &&
-      key->cccd.chr_val_handle == minimed_sake_port_val_handle() &&
-      minimed_sake_port_val_handle() != 0) {
+  // NimBLE restores by index with no handle in the key, so check what was found.
+  if (rc == 0 && obj_type == BLE_STORE_OBJ_TYPE_CCCD &&
+      value->cccd.chr_val_handle == minimed_sake_port_val_handle()) {
     return BLE_HS_ENOENT;
   }
 #endif
-
-  pbl_mutex_lock(&s_lock, PBL_FOREVER);
-  rc = ble_store_config_read(obj_type, key, value);
-  pbl_mutex_unlock(&s_lock);
 
   return rc;
 }
