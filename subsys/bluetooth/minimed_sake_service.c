@@ -168,8 +168,8 @@ static void prv_set_pump_paired(bool paired) {
 // The advertising subsystem has a single advertising instance and airs the first enabled
 // advertisement, so this one airs ahead of the phone's reconnection advertisement and hands it
 // a slice of airtime each second while nothing is connected, like the old advertising scheduler
-// round-robined its jobs. While a connection is up it airs on its own (while_connected), which
-// is the DUAL case that matters: the pump must find the watch while the phone holds a link.
+// round-robined its jobs. While the phone is connected it airs on its own (while_connected),
+// which is the DUAL case that matters: the pump must find the watch while the phone holds a link.
 
 // How long the pump advert stays at the fast (100 ms) interval before backing off to 500 ms.
 // Same 30 s window as the phone's reconnection advert.
@@ -205,18 +205,17 @@ extern bool bt_link_is_connected(void);
 static void prv_pump_adv_rotate_work_fn(struct pbl_work *work);
 static PBL_DELAYED_WORK_DEFINE(s_pump_adv_rotate_work, prv_pump_adv_rotate_work_fn);
 
+// With the pump connected its advert has nobody to find. The pump's disconnect re-arms it.
+static bool prv_pump_adv_wanted(void) {
+  return minimed_sake_get_mode() == MinimedSakeModeDual && !minimed_sake_pump_connected();
+}
+
 static void prv_pump_adv_rotate_work_fn(struct pbl_work *work) {
-  if (minimed_sake_get_mode() != MinimedSakeModeDual) {
+  if (!prv_pump_adv_wanted()) {
     return;
   }
-  // Phone and pump both connected: the connection pool is full, so no advertisement can start
-  // and each cycle would only wake the work queue to be rejected. Either link dropping re-arms
-  // this through the disconnect handler's advert update.
-  if (bt_link_is_connected() && minimed_sake_pump_connected()) {
-    return;
-  }
-  if (bt_link_is_connected() || minimed_sake_pump_connected()) {
-    // A link is up: the pump advert airs on its own alongside it (while_connected).
+  if (bt_link_is_connected()) {
+    // The phone is connected: the pump advert airs on its own alongside it (while_connected).
     if (!s_pump_adv_slice_on) {
       pbl_bt_adv_enable(&minimed_sake_adv, PUMP_ADVERT_FAST_DURATION_SECS);
       s_pump_adv_slice_on = true;
@@ -232,7 +231,7 @@ static void prv_pump_adv_rotate_work_fn(struct pbl_work *work) {
 }
 
 static void prv_pump_advert_rebuild(void) {
-  if (minimed_sake_get_mode() != MinimedSakeModeDual) {
+  if (!prv_pump_adv_wanted()) {
     pbl_delayed_work_cancel(&s_pump_adv_rotate_work);
     pbl_bt_adv_disable(&minimed_sake_adv);
     s_pump_adv_slice_on = false;
@@ -736,8 +735,7 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
                  desc.peer_id_addr.val[0], desc.peer_id_addr.type);
         minimed_sake_log_evt(line);
         prv_log_conn_params(&desc);
-        // The controller stopped advertising for this connection; re-air the pump advert so the
-        // pump can be found again alongside the phone link.
+        // Takes the pump advert off the air.
         minimed_sake_pump_advert_update();
         return 0;
       }
@@ -753,6 +751,7 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
         s_sake_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         minimed_sake_sender_send_pump_link_state(PUMP_LINK_OFFLINE);
         minimed_sake_sender_commit();
+        minimed_sake_pump_advert_update();
       }
       if (event->connect.conn_handle == s_rejected_pump_conn) {
         s_rejected_pump_conn = BLE_HS_CONN_HANDLE_NONE;
