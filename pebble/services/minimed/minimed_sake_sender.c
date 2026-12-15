@@ -655,10 +655,10 @@ static void prv_set_mode_cb(void *ctx) {
   }
   prv_lock();
   if (open && !s_session) {
-    // Hybrid on a shared transport: opening it does not close the phone's session, and
-    // app_session_get_current() picks this one for a claimed watchface in DUAL mode (see
-    // minimed_sake_sender_get_session). In DUAL mode both must coexist.
-    s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_HYBRID);
+    // An app session on a shared transport: it leaves the phone's session open and is never taken
+    // for it, and app_session_get_current() picks it for a claimed watchface (see
+    // minimed_sake_sender_get_session).
+    s_session = pbl_pp_session_open(&s_loopback_transport, PBL_PP_DESTINATION_APP);
     if (s_session) {
       pbl_pp_session_set_capabilities(s_session, PBL_PP_CAP_APP_MESSAGE_8K);
     }

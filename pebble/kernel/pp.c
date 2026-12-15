@@ -33,7 +33,7 @@ static void prv_put_session_events(struct pbl_pp_session *session, bool is_open)
     return;
   }
 
-  prv_put_session_event(is_open, true);
+  prv_put_session_event(is_open, destination != PBL_PP_DESTINATION_APP);
   if (destination == PBL_PP_DESTINATION_HYBRID) {
     prv_put_session_event(is_open, false);
   }

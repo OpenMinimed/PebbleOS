@@ -58,6 +58,7 @@ static void prv_log_event(const struct pbl_pp_session *session, bool is_open) {
   static const char destinations[] = {
     [PBL_PP_DESTINATION_SYSTEM] = 'S',
     [PBL_PP_DESTINATION_HYBRID] = 'H',
+    [PBL_PP_DESTINATION_APP] = 'A',
   };
 
   PBL_LOG_INFO("Session event: is_open=%d, destination=%c, transport=%s", is_open,
@@ -146,7 +147,8 @@ struct pbl_pp_session *pbl_pp_session_get_system(void) {
   pbl_pp__lock();
   for (struct pbl_pp_session *s = s_sessions; s != nullptr;
        s = (struct pbl_pp_session *)s->node.next) {
-    if (best == nullptr || s->transport->priority > best->transport->priority) {
+    if (s->destination != PBL_PP_DESTINATION_APP &&
+        (best == nullptr || s->transport->priority > best->transport->priority)) {
       best = s;
     }
   }
@@ -172,6 +174,13 @@ struct pbl_pp_session *pbl_pp_session_get_app(void) {
   pbl_pp__unlock();
 
   return hybrid;
+}
+
+bool pbl_pp_session_is_system(const struct pbl_pp_session *session) {
+  enum pbl_pp_destination destination;
+
+  return pbl_pp_session_get_destination(session, &destination) == 0 &&
+         destination != PBL_PP_DESTINATION_APP;
 }
 
 int pbl_pp_session_get_destination(const struct pbl_pp_session *session,
