@@ -70,8 +70,7 @@ static void prv_hypo_alert(const MinimedHypoPrediction *h, int32_t treat_pct, bo
   minimed_sake_log("hypo alert (model)");
   PBL_LOG_INFO("minimed: hypo alert shown: treat=%ld pct%s", (long)treat_pct,
                early ? " (early fast-fall)" : "");
-  minimed_alert_popup_push("Low predicted (model)", body,
-                           minimed_settings_hypo_dnd_bypass_enabled());
+  minimed_alert_popup_push("Low predicted", body, minimed_settings_hypo_dnd_bypass_enabled());
 }
 
 bool minimed_hypo_check_recent(uint32_t secs) {
