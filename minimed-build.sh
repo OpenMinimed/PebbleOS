@@ -111,6 +111,16 @@ if [ "$NEED_TAG" = 1 ]; then
   git describe --dirty
 fi
 
+# A linked worktree's git directory is outside it: the container then gets the tree and the git
+# directory at their host paths, which the .git files point at.
+TREE=/pebbleos
+GIT_MOUNT=()
+if [ -f .git ]; then
+  TREE=$PWD
+  GIT_COMMON=$(git rev-parse --path-format=absolute --git-common-dir)
+  GIT_MOUNT=(-v "$GIT_COMMON:$GIT_COMMON")
+fi
+
 # Build one image. With an argument it is a slot number (obelix); without, the board's single slot.
 # Always reconfigures: it is quick, and it keeps the cache from drifting away from CORE_CFG. CMake
 # keeps every -DCONFIG_* it was ever given, so -U drops them first; a flag removed from CORE_CFG
@@ -120,9 +130,9 @@ build_slot() {
   local dir="build-${BOARD_SHORT}${slot:+-slot$slot}"
   echo ">> building ${slot:+slot$slot }(${DESCRIBE}${DESC_SUFFIX}) in $dir..." >&2
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home \
-    -v "$PWD":/pebbleos -w /pebbleos "$IMAGE" bash -lc "
+    -v "$PWD":"$TREE" "${GIT_MOUNT[@]}" -w "$TREE" "$IMAGE" bash -lc "
       mkdir -p \$HOME
-      git config --global --add safe.directory /pebbleos
+      git config --global --add safe.directory $TREE
       pbl configure -b $dir --board $BOARD '-UCONFIG_*' ${slot:+-DCONFIG_FIRMWARE_SLOT=$slot} \
         $CORE_CFG && pbl build -b $dir && pbl bundle -b $dir" >&2 || exit 1
   echo "$dir"
