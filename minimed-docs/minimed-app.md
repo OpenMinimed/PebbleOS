@@ -10,11 +10,13 @@ firmware whether the app is open or not. The app only shows state and changes se
 | Row | What it does |
 |---|---|
 | Stats | Opens the [statistics view](stats.md) |
+| Inventory | Opens the [supply inventory](inventory.md). Present only with `CONFIG_MINIMED_INVENTORY`. |
 | Mode | Switches between Normal and Dual, see [pump-link.md](pump-link.md). The subtitle shows the link state (not paired, searching, connected). |
 | Glucose unit | Toggles mmol/L and mg/dL for every glucose number the watch writes as text |
 | Pump alerts | Opens the [alert switches](pump-alerts.md) |
 | Set reminder, Sensor alert, Tank alert | Switch each [reminder](reminders.md) on or off |
 | Hypo model | Opens the [hypo model](hypo-model.md) switches and the treat threshold. Present only with `CONFIG_MINIMED_HYPO`. |
+| Meal detector | Opens the [meal detector](meal-detector.md) switches and the alert level. Present only with `CONFIG_MINIMED_MEAL`. |
 | Predictor | Opens the [forecast](forecast.md) switch and the score reset. Present only with `CONFIG_MINIMED_PREDICTOR`. |
 | Log | Shows the last lines of the connection log |
 | Forget pump | Forgets the paired pump, see [pump-link.md](pump-link.md) |

@@ -63,7 +63,9 @@ See the cost table in [README.md](README.md#flash-and-ram-cost).
 - The link needs a 780G pump with the SAKE service. Other pump models are not supported.
 - The pump keeps its own limit of paired devices. Pairing the watch uses one slot.
 - The stock Stand-By Mode of PebbleOS stops Bluetooth after 30 minutes without motion, which takes
-  down the phone link and the pump link. The MiniMed builds ship with Stand-By Mode off.
+  down the phone link and the pump link until the next movement. Stand-By Mode is on by default, in
+  MiniMed builds too. Switch it off in Settings -> System to keep the pump link up while the watch
+  lies still.
 
 ## Code
 

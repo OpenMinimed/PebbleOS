@@ -16,6 +16,7 @@ which runtime switch controls it and how much flash and RAM it costs.
 | Live data, glucose graph, backfill | [live-data.md](live-data.md) | part of `CONFIG_MINIMED_SAKE` |
 | 30-minute forecast and accuracy score | [forecast.md](forecast.md) | `CONFIG_MINIMED_PREDICTOR` |
 | Hypo model (treat or wait) | [hypo-model.md](hypo-model.md) | `CONFIG_MINIMED_HYPO` |
+| Meal detector | [meal-detector.md](meal-detector.md) | `CONFIG_MINIMED_MEAL` |
 | Pump alerts as notifications | [pump-alerts.md](pump-alerts.md) | part of `CONFIG_MINIMED_SAKE` |
 | Reminders: infusion set, sensor, tank | [reminders.md](reminders.md) | part of `CONFIG_MINIMED_SAKE` |
 | Statistics view | [stats.md](stats.md) | part of `CONFIG_MINIMED_SAKE` |
@@ -35,6 +36,7 @@ For the build, flash and test procedure, see `AGENTS.md` and the fork notes in `
 | `CONFIG_MINIMED_AUTO_DUAL_SECS` | 300 | `MINIMED_SAKE` | Seconds after boot until the watch enters Dual mode. 0 keeps Normal. |
 | `CONFIG_MINIMED_PREDICTOR` | on | `MINIMED_SAKE` | The 30-minute forecast. |
 | `CONFIG_MINIMED_HYPO` | on | `MINIMED_PREDICTOR` | The hypo model. |
+| `CONFIG_MINIMED_MEAL` | on | `MINIMED_PREDICTOR` | The meal detector. Its alert is off until switched on in the app. |
 | `CONFIG_MINIMED_EXPORT` | on | `MINIMED_SAKE` | The history export. |
 | `CONFIG_MINIMED_INVENTORY` | on | `MINIMED_SAKE` | The supply inventory. |
 | `CONFIG_MINIMED_STUB_VOICE` | automatic | `MINIMED_SAKE` | Link stand-ins for voice. On when a MiniMed build removes voice. |
@@ -104,5 +106,5 @@ keeps the code in the flash.
 ## Run-time switches
 
 The MiniMed app stores two masks in flash. The **alert mask** holds the low alerts, the other
-alerts, the hypo model alert and the Quiet Time bypass. The **feature mask** holds the hypo model,
-the forecast, and the three reminders. Both are described in [minimed-app.md](minimed-app.md).
+alerts, the hypo model alert, the Quiet Time bypass and the meal alert. The **feature mask** holds
+the hypo model, the meal detector, the forecast, and the three reminders. Both are described in [minimed-app.md](minimed-app.md).

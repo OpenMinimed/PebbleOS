@@ -21,6 +21,8 @@ pump setting.
   connect, so it is complete after a reboot or a gap.
 - A 30-minute glucose forecast with a running accuracy score that survives reboots, and a hypo
   (treat-or-wait) model that raises an alert before a low.
+- A meal detector that pops up "Meal detected?" for a meal nobody has bolused for, and a supply
+  inventory (insulin, reservoirs, infusion sets, sensors) that asks where to take stock from.
 - Pump alerts mirrored as watch notifications, with separate switches for low and other alerts.
 - Reminders for the infusion set age, the sensor expiry and the tank, which the watch estimates
   from the insulin use.
@@ -42,18 +44,21 @@ runtime switch and its flash and RAM cost:
 [live data](minimed-docs/live-data.md),
 [forecast](minimed-docs/forecast.md),
 [hypo model](minimed-docs/hypo-model.md),
+[meal detector](minimed-docs/meal-detector.md),
 [pump alerts](minimed-docs/pump-alerts.md),
 [reminders](minimed-docs/reminders.md),
 [statistics](minimed-docs/stats.md),
 [history export](minimed-docs/history-export.md),
+[inventory](minimed-docs/inventory.md),
 [MiniMed app](minimed-docs/minimed-app.md),
 [Pebble 2 Duo build](minimed-docs/asterix-build.md) and
 [emulator](minimed-docs/emulator.md).
 The [index](minimed-docs/README.md#build-flags) lists every build flag.
 
 Start with `AGENTS.md` (the fork handbook: build, flash, emulator and conventions), then the fork
-notes under `.agents/`: `PROGRESS.md` (architecture/status), `TESTING.md` (build + flash loop),
-`VERSIONS.md` (build/version history), `BATTERY.md`, `CONNECTIVITY.md`, and `WATCHFACE.md`.
+notes under `.agents/`: `PROGRESS.md` (state, code map, open work), `TESTING.md` (build recipe,
+flash, hardware checks), `CONNECTIVITY.md`, `WATCHFACE.md`, `BATTERY.md` and `VERSIONS.md`
+(branches, tags, timeline).
 
 - 🐛 [This fork's issue tracker](https://github.com/OpenMinimed/PebbleOS/issues)
 
