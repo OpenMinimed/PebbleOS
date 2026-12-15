@@ -103,12 +103,14 @@ Others:
 
 ## MiniMed fork (OpenMinimed/PebbleOS)
 
-This is the OpenMinimed fork: a direct, read-only watch <-> Medtronic MiniMed 780G pump link, with no
-phone bridge. The watch advertises as a pump peripheral, runs the SAKE handshake, then reads the
+This is the OpenMinimed fork: a direct watch <-> Medtronic MiniMed 780G pump link, with no phone
+bridge. The watch advertises as a pump peripheral, runs the SAKE handshake, then reads the
 pump's CGM and IDD services as a GATT client while the phone stays connected ("DUAL"). The data goes
 to an unmodified watchface over the Pebble Glucose Protocol, injected as local AppMessages. The
 long-term plan is to move all of it into a watchapp once the SDK exposes BLE, so keep new code
-portable. It can never dose or change a pump setting; do not add a path that could.
+portable. The watch never sends a therapy command (bolus, basal, setting). Its writes to the pump are
+queries and the Reset Status that clears latched flags; `.agents/PROGRESS.md` ("Scope") lists them.
+The code has no path to the IDD command characteristics. Do not add one.
 
 ### Where things are
 

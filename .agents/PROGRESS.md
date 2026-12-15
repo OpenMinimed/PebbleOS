@@ -18,9 +18,14 @@ in `TESTING.md`. Paths are relative to the repository root.
 
 - A personal DIY-diabetes project. The wearer reads their own glucose from their own Medtronic 780G,
   offline, on their own watch. No cloud, no third party.
-- **Read-only by design.** The watch only reads and reports (glucose, IOB, status, history). It has
-  no path to a command or settings characteristic. The only control-point write is the standard
-  RACP "report stored records" query. It cannot dose, calibrate or change a setting.
+- **No therapy command, by design.** The watch reads and reports (glucose, IOB, status, history).
+  It never sends a bolus, a basal change, a calibration or a setting. What it does write to the pump:
+  the RACP "report stored records" queries, the SRCP get requests (IOB, therapy algorithm state), the
+  SRCP **Reset Status** that clears the pump's latched change flags (without it the pump goes
+  silent). A once-per-boot Snooze and Confirm Annunciation probe, sent with the non-existent ID `0xFFFF`
+  on the IDD Command Control Point, was removed on 2026-12-15 together with the transport's handles
+  for the IDD Command CP, Command Data and Annunciation Status. The code has no path to a command
+  characteristic. Do not add one.
 - The pump and the sensor stay the authoritative devices. This is a supplementary display.
 - Built on public open-source reverse engineering (OpenMinimed, GPL-3.0).
 

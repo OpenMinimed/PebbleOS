@@ -3,9 +3,11 @@
 The pump link connects the watch directly to a Medtronic MiniMed 780G pump over Bluetooth LE. It is
 the base of every other MiniMed feature: without it the watch has no pump data.
 
-The link is read-only. The watch reads glucose, insulin on board, status, alerts and history. It
-cannot dose, calibrate or change any pump setting. The only write to the pump is the standard
-"report stored records" query of the history service.
+The link only reads. The watch reads glucose, insulin on board, status, alerts and history. It never
+sends a therapy command: no bolus, no basal change, no calibration, no setting. Its writes to the pump
+are the "report stored records" queries, the requests for insulin on board and therapy state, and the
+Reset Status that clears the pump's change flags after the watch has read them. The watch cannot
+snooze or confirm a pump alarm.
 
 - Build flag: `CONFIG_MINIMED_SAKE` (off by default, on in every MiniMed build)
 - Depends on: the NimBLE Bluetooth stack, two simultaneous connections
