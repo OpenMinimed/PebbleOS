@@ -79,3 +79,22 @@ pbl_clar_test(test_adv
     CONFIG_NIMBLE_BLE_MAX_CONNECTIONS=2
     CONFIG_MINIMED_SAKE=1
 )
+
+pbl_clar_test(test_store
+  SOURCES
+    subsys/bluetooth/store.c
+    tests/stubs/stubs_nimble_port.c
+  INCLUDES
+    subsys
+    third_party/nimble/port/include
+    third_party/nimble/mynewt-nimble/nimble/include
+    third_party/nimble/mynewt-nimble/nimble/host/include
+    third_party/nimble/mynewt-nimble/nimble/host/store/config/include
+    third_party/nimble/mynewt-nimble/nimble/transport/include
+    third_party/nimble/mynewt-nimble/porting/nimble/include
+  DEFINES
+    CONFIG_BT_LOG_LEVEL=0
+    CONFIG_NIMBLE_LOG_LEVEL=0
+    CONFIG_MINIMED_SAKE=1
+    CONFIG_NIMBLE_STORE_CONFIG=1
+)
