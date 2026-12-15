@@ -103,52 +103,71 @@ Others:
 
 ## MiniMed fork (OpenMinimed/PebbleOS)
 
-This is the OpenMinimed fork: a direct watch <-> Medtronic MiniMed 780G pump link, with no phone
-bridge. The watch advertises as a pump peripheral, runs the SAKE handshake, then reads the pump's
-CGM and IDD services as a GATT client while the phone stays connected ("DUAL"). The data goes to
-an unmodified watchface over the Pebble Glucose Protocol, injected as local AppMessages. The
-long-term plan is to move all of it into a watchapp once the SDK exposes BLE; keep new code
-portable with that in mind.
+This is the OpenMinimed fork: a direct, read-only watch <-> Medtronic MiniMed 780G pump link, with no
+phone bridge. The watch advertises as a pump peripheral, runs the SAKE handshake, then reads the
+pump's CGM and IDD services as a GATT client while the phone stays connected ("DUAL"). The data goes
+to an unmodified watchface over the Pebble Glucose Protocol, injected as local AppMessages. The
+long-term plan is to move all of it into a watchapp once the SDK exposes BLE, so keep new code
+portable. It can never dose or change a pump setting; do not add a path that could.
 
-Fork notes, in `.agents/`, changed in separate `docs:` commits and never in code commits. Paths
-inside them are relative to the repository root:
+### Where things are
 
 | File | Contents |
 |---|---|
-| `.agents/PROGRESS.md` | Current state, code map, remaining work |
-| `.agents/TESTING.md` | The build/flash/test loop, on-hardware procedures |
-| `.agents/CONNECTIVITY.md` | Bonds and pruning, advertising, the dual link, and the single-slot history |
-| `.agents/WATCHFACE.md` | Watchface integration and the launch-crash saga |
-| `.agents/BATTERY.md` | Drain measurements, method, ranked hypotheses |
-| `.agents/VERSIONS.md` | Every build, newest first, plus the chronological dev log |
+| `.agents/PROGRESS.md` | **Read first.** State, open work, code map, confirmed pump facts, gotchas |
+| `.agents/TESTING.md` | Why the build recipe is exact, flash, on-hardware checks, reading logs |
+| `.agents/CONNECTIVITY.md` | Bonds, advertising, the dual link, Stand-By Mode |
+| `.agents/WATCHFACE.md` | Watchface integration and launch failures |
+| `.agents/BATTERY.md` | Drain measurements, method, open experiments |
+| `.agents/VERSIONS.md` | Naming a build, resolving an old hash, timeline |
+| `minimed-docs/` | One user-facing page per feature, with flags and flash and RAM cost |
+
+`.agents/` is changed only in separate `docs:` commits, never together with code. `minimed-docs/`
+changes with the feature commit it describes. Paths in both are relative to the repository root.
+
+### Rules
+
+- Work in this one checkout. Do not add worktrees unless asked.
+- Every commit must build for asterix and obelix and pass the host tests and
+  `pbl test --no-images`, so that history stays bisectable.
+- New files carry `SPDX-FileCopyrightText: <year> <your name>`. When substantially rewriting someone
+  else's file, add your line under theirs; never replace it.
+- No AI attribution anywhere in this fork: no `Co-Authored-By` line, no "generated with" tag, no AI
+  disclaimer in commits, issue comments or PR text. This is the maintainer's rule and it overrides
+  "Always indicate commit is co-authored" above. A patch meant for `coredevices/PebbleOS` follows
+  `docs/community/contributing.md` instead, which requires an `Assisted-by: LLM` trailer; read its
+  AI rules first and ask before sending one.
+- Do not comment on GitHub issues or upstream; the maintainer does that personally. Never link the
+  `Documentation` repository from an issue or PR.
+- Generic fixes (not MiniMed specific) go in their own commits so they can be sent upstream.
+- When a rebase shows that you and another contributor fixed the same bug, keep theirs unless it is a
+  workaround and yours fixes the cause. Say which one was kept in the commit message.
+- Keep the fork easy to rebase (see the end of this section).
 
 ### Branches and remotes
 
-- `origin` = OpenMinimed/PebbleOS; `dev/v4.47.3` is the main branch. Features branch off it and
-  are merged back with `git merge --no-ff --signoff`, so each merge leaves a merge commit (no
-  fast-forward). Delete a feature branch once it is merged.
-- Other branches: `asterix/flash-opt` holds the Pebble 2 Duo flash-size work (LTO) and is not
-  merged. `feature/ins-act` is the unmerged insulin-activity work. `archive-rebase-4.47-wip` is
-  the unfinished first try of the 4.47 rebase: 125 commits found nowhere else.
-- `upstream` = coredevices/PebbleOS. Generic fixes (not MiniMed specific) go in their own
-  commits so they can be sent upstream.
-- When a rebase shows that you and another contributor fixed the same bug, keep theirs unless it
-  is a workaround and yours fixes the cause; say which one was kept in the commit message.
-- New files carry `SPDX-FileCopyrightText: <year> <your name>`. When substantially rewriting
-  someone else's file, add your line under theirs; never replace it.
-- The pre-rebuild fork head is kept as the tag `archive/pre-rebuild-v4.41.0`, alongside the
-  archived branches `origin/archive-v4.41.1` (the old `dev/v4.41.1`, the line from before the
-  4.47 rebuild), `origin/archive-v4.36.2` and `origin/archive-v4.24.0`. Build hashes in
-  `.agents/VERSIONS.md` and `.agents/PROGRESS.md` from before the 2026-10 rebuild resolve against
-  those, not against the current tree.
+- `origin` = OpenMinimed/PebbleOS. **`dev/v4.48.3` is the main branch and the GitHub default.** It
+  stands on upstream `v4.48.3`. Features branch off it and are merged back with
+  `git merge --no-ff --signoff`, so each merge leaves a merge commit. Keep merged feature branches,
+  and do not keep working on one after its merge.
+- Archives: `archive-v4.47.3` (the 4.47 line), `archive-v4.48-wip` (the 4.48 port before its history
+  was cleaned), `archive-v4.41.1`, `archive-v4.36.2`, `archive-v4.24.0`,
+  `archive-rebase-4.47-wip` (an unfinished 4.47 rebase, 125 commits found nowhere else) and the tag
+  `archive/pre-rebuild-v4.41.0`. `.agents/VERSIONS.md` says which archive resolves which build hash.
+- Unmerged work: `asterix/flash-opt` (Pebble 2 Duo flash-size work with LTO), `feature/ins-act`
+  (insulin activity). `fix/touch-backlight-timeout-upstream` is a patch prepared for upstream.
+- `upstream` = coredevices/PebbleOS. Each upstream release is integrated by rebasing the dev branch
+  onto the new release tag, not by merging the release in. After switching between lines, run
+  `git submodule update --init` for the submodules that moved.
+- A local `dev/v4.47.3` may still exist. It is the pre-archive copy; do not work on it.
 
 ### Build
 
 ```sh
-./minimed-build.sh -t asterix <desc>   # Pebble 2 Duo (nRF52840), one bundle
 ./minimed-build.sh -t obelix <desc>    # Pebble Time 2 (SiFli), _slot0.pbz + _slot1.pbz
 ./minimed-build.sh -t getafix <desc>   # Pebble Round 2 (SiFli), _slot0.pbz + _slot1.pbz
-# add --push to share the .pbz to a phone over adb, else kdeconnect
+./minimed-build.sh -t asterix <desc>   # Pebble 2 Duo (nRF52840), one bundle; see the RAM note
+# add --push to share the .pbz to a phone over adb, else KDE Connect
 ```
 
 - Needs a committed tree: the build identity is the commit (`--allow-dirty` overrides).
@@ -156,49 +175,59 @@ inside them are relative to the repository root:
   from `tools/minimed/Dockerfile`), one build directory per board and slot (`build-asterix`,
   `build-pt2-slot0`, `build-pt2-slot1`, `build-getafix-slot0`, `build-getafix-slot1`). Every run
   reconfigures, so a Kconfig change needs no flag.
-- Outputs `build/minimed-<board>-<describe><-desc>[_slotN].pbz` (`<board>` is `asterix`, `pt2` for
-  obelix, or `getafix`), archives the matching `build/elfs/...elf` per slot and the
-  `build/...loghash.json` (one per slot on obelix and getafix: the dicts differ). Keep those: coredumps and flash logs from that build can only be
-  decoded with them.
-- `obelix` and `getafix` must be release builds from a release-form tag, one bundle per slot; the
-  script moves `RELEASE_TAG` (default `v4.48.9`) to HEAD, then verifies release band 0x01 and a
-  version above the stock floor (v4.36.2). `.agents/TESTING.md` explains why every shortcut
-  (repacking, manifest edits) fails.
-- `asterix` is the tight one: its build turns the voice endpoint off
-  (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`) and links the stand-ins in `pebble/services/minimed/stubs/`
-  (`CONFIG_MINIMED_STUB_VOICE`, on by itself in such a build) to fit the flash region.
-- `asterix` is tight on RAM too. The kernel heap is the RAM left after all statics and fixed
-  stacks, and an incoming call needs ~17 KB of it on top of ~15 KB idle use. The build fails when
-  the heap is below `HEAP_FLOOR` (35 000 B) and prints its size on every build. Treat each new
-  static buffer, table or stack as coming out of that heap: prefer small types, one copy of a
-  buffer, and transient allocations, and say what a change costs in RAM. Don't lower the floor to
-  get a build through. The asterix build turns the predictor off by default for this reason
-  (~3.7 KB). Background in `.agents/PROGRESS.md` ("Kernel heap and incoming calls").
-- Extra Kconfig settings go on the build script's command line, e.g.
-  `./minimed-build.sh -t obelix -DCONFIG_MINIMED_PREDICTOR=n <desc>`. The build's `.config` is
-  saved next to the `.pbz`, so the build stays traceable without committing the flags.
-- Quick compile check without bundling: `just build [build-asterix|build-pt2-slot0]` runs
-  `pbl build` in the same image against a directory `minimed-build.sh` already configured.
-- Host tests for `core/` (no watch, no ARM toolchain): `make -C tools/minimed_sake_hosttest run`.
-  They must pass before any firmware build.
-- Unit tests of the firmware (host build): `pbl test` in the image, e.g.
+- Outputs `build/minimed-<board>-<describe>[-<desc>][_slotN].pbz` (`<board>` is `asterix`, `pt2` for
+  obelix, or `getafix`), and archives the `.elf` in `build/elfs/` and the `.loghash.json` per slot
+  (the two slots' dictionaries differ). **Keep them**: coredumps and flash logs from that build can
+  only be decoded with them.
+- `obelix` and `getafix` must be release builds from a release-form tag, one bundle per slot. The
+  script moves the annotated tag `RELEASE_TAG` (default `v4.48.9`, the fork's own, not an upstream
+  tag) to HEAD, then checks release band 0x01 and a version above the stock floor (v4.36.2).
+  `.agents/TESTING.md` explains why every shortcut (repacking, manifest edits) fails.
+- `asterix` is tight. The build turns the voice endpoint off (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`)
+  and links the stand-ins in `pebble/services/minimed/stubs/` (`CONFIG_MINIMED_STUB_VOICE`, on by
+  itself in such a build) to fit the flash, and turns the predictor off by default for RAM (~3.7 KB).
+- **asterix RAM.** The kernel heap is the RAM left after all statics and fixed stacks, and an incoming
+  call needs ~17 KB of it on top of ~15 KB idle use. The build fails when the heap is below
+  `HEAP_FLOOR` (35 000 B) and prints the size every build. Treat each new static buffer, table or
+  stack as coming out of that heap: prefer small types, one copy of a buffer, transient allocations,
+  and say in the commit what a change costs in RAM. Do not lower the floor to get a build through.
+  **On 4.48 the heap is 32 896 B and the asterix build fails**; free about 2.1 KB. Background in
+  `.agents/PROGRESS.md` ("Kernel heap and incoming calls").
+- Extra Kconfig settings go on the script's command line, e.g.
+  `./minimed-build.sh -t obelix -DCONFIG_MINIMED_PREDICTOR=n <desc>`. The build's `.config` is saved
+  next to the `.pbz`. Every flag is listed in `minimed-docs/README.md`.
+- Quick compile check without bundling: `just build [build-asterix|build-pt2-slot0]` runs `pbl build`
+  in the same image against a directory `minimed-build.sh` already configured.
+- The image has everything preinstalled (pip requirements, SDL2 for QEMU, toolchain and QEMU on
+  `PATH`): `docker build -t pebbleos-minimed:v13 -f tools/minimed/Dockerfile .`. Run it with
+  `-u "$(id -u):$(id -g)" -e HOME=/tmp/home` so build outputs stay yours.
+
+### Tests
+
+- Host tests of `core/` (no watch, no ARM toolchain): `make -C tools/minimed_sake_hosttest run`. They
+  must pass before any firmware build.
+- Unit tests of the firmware, in the image:
 
   ```sh
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD":/pebbleos -w /pebbleos \
     pebbleos-minimed:v13 bash -lc "pbl test --no-images"
   ```
 
-  `pbl test` builds into `build-test/`, so it never touches a firmware build. `--no-images` skips
-  the slow image fixtures; the rendering suites then fail, which is expected. `-R REGEX` selects
-  tests by name.
-- Docker image with everything preinstalled (pip requirements, SDL2 for QEMU, toolchain and QEMU
-  on `PATH`): `docker build -t pebbleos-minimed:v13 -f tools/minimed/Dockerfile .`. Use it in
-  place of the CI image for local builds and emulator runs, with
-  `-u "$(id -u):$(id -g)" -e HOME=/tmp/home` so build outputs stay yours.
+  `pbl test` builds into `build-test/`, so it never touches a firmware build. `--no-images` skips the
+  slow image fixtures, so the rendering suites fail; that set (110 tests) is the expected baseline.
+  `-R REGEX` selects tests by name.
+- `tools/minimed/qemu_smoke_test.sh [seconds]`: run it before flashing any change to the MiniMed task,
+  session or transport. It builds `qemu_emery` with MiniMed on, boots it headless against the
+  stand-in pump link, and fails on any assert, fault, watchdog or reboot in `build-qemu/qemu_uart*.log`
+  (screenshot in `build-qemu/qemu_shot.ppm`). The MiniMed task must never be able to take the watch
+  down: it is deliberately not under the task watchdog, and its init degrades to "pump link off"
+  instead of asserting.
+- `tools/minimed/flag_matrix.sh` builds the flag combinations nobody builds by hand and prints each
+  size.
 
 ### Emulator (QEMU)
 
-`docs/development/qemu.md` is the full workflow. In short:
+`docs/development/emulation/emulator.md` is the full workflow. In short:
 
 ```sh
 pbl configure -b build-qemu --board qemu_emery   # qemu_flint / qemu_gabbro too; emery = PT2
@@ -208,123 +237,79 @@ pbl console                        # serial prompt (TCP localhost:12345)
 pbl screenshot                     # writes <build dir>/screenshot.png; read it to check UI changes
 ```
 
-- Drive the UI over the socket monitor (`build/qemu-mon.sock`) with `sendkey` (left = back,
-  right = select, up, down) rather than the interactive QEMU window.
-- Touch boards: `pbl touch X Y` taps, `pbl swipe X1 Y1 X2 Y2 [--steps N --duration S]` swipes.
-  Screen-pixel coordinates, single touch only.
-- Phone-dependent features get their data from `pbl feed <feed>` (`weather`, `music`, `calendar`,
-  `notifications`); the feeds live in `tools/libs/pbl-cli/pbl/feeds/`.
-- UART1 output goes to `uart1.log` in the repository root; `pbl debug` attaches gdb.
-- QEMU has no Bluetooth: NimBLE runs against a fake controller that never forms a link. With
-  `CONFIG_MINIMED_SAKE` the QEMU build starts the MiniMed task against a stand-in link
-  (`subsys/bluetooth/minimed_fake_pump.c`) that only proves the task plumbing boots and survives;
-  the real pump link needs a watch. See below.
-
-### Emulator smoke test
-
-Run `tools/minimed/qemu_smoke_test.sh [seconds]` before flashing any change to the MiniMed task,
-session or transport. It builds `qemu_emery` with MiniMed enabled into `build-qemu/`, boots it
-headless, lets the stand-in pump link come up, then fails on any assert, fault, watchdog or reboot
-in the serial logs (`build-qemu/qemu_uart*.log`, screenshot in `build-qemu/qemu_shot.ppm`). The
-MiniMed task must never be able to take the watch down: it is deliberately not under the task
-watchdog, and its init degrades to "pump link off" instead of asserting.
+- Drive the UI over the socket monitor (`build/qemu-mon.sock`) with `sendkey` (left = back, right =
+  select, up, down). Touch boards: `pbl touch X Y`, `pbl swipe X1 Y1 X2 Y2 [--steps N --duration S]`
+  in screen pixels, one touch at a time. Phone-dependent features get data from `pbl feed <feed>`
+  (`weather`, `music`, `calendar`, `notifications`). UART1 output goes to `uart1.log`.
+- QEMU has no Bluetooth. NimBLE runs against a fake controller that never forms a link. With
+  `CONFIG_MINIMED_SAKE` the build starts the MiniMed task against a stand-in link
+  (`subsys/bluetooth/minimed_fake_pump.c`) that only proves the task plumbing boots and survives.
+  The real pump link needs a watch.
 
 ### Flash
 
-- `minimed-build.sh --push` sends the `.pbz` files to the phone over adb, else KDE Connect. Over
-  adb they land in `Download/minimed-<board>/` as `<git describe>[-desc][_slotN].pbz`, so the
-  phone's truncated file list starts at the version (KDE Connect drops the folder). If KDE
-  Connect says "no reachable device" while the phone is on the LAN, add its IP as a custom device:
+- `minimed-build.sh --push` sends the `.pbz` files over adb, else KDE Connect. Over adb they land in
+  `Download/minimed-<board>/` as `<git describe>[-desc][_slotN].pbz`. If KDE Connect says "no
+  reachable device" while the phone is on the LAN, add the phone as a custom device:
   `busctl --user set-property org.kde.kdeconnect /modules/kdeconnect org.kde.kdeconnect.daemon
-  customDevices as 1 <phone-ip>`, then call `forceOnNetworkChange` on the same interface.
-- Two firmware slots (A/B): the watch runs from one and a firmware update is written to the
-  other, so a bad image can never overwrite the running one. Each `.pbz` is linked for one slot's
-  flash address, which is why every obelix/getafix build produces `_slot0` and `_slot1`, and the
-  Pebble app only accepts the image for the slot that is NOT running. So the file that worked last
-  time is refused ("did not parse") once the watch has booted it; flash the other one. The running
-  slot is in the boot log (`Boot slot: N`). Keep both files on the phone. Never repack both into
-  one bundle or edit the manifest; `.agents/TESTING.md` lists what breaks.
-- On the phone: Pebble app -> Settings -> debug options -> Devices -> the watch -> Firmware
-  Update Debug -> Sideload FW, and pick the slot the app asks for (it wants the one not running).
-- From the PC instead: `tools/flash_firmware.py build/minimed-...-<desc>` picks the right slot.
+  customDevices as 1 <phone-ip>`, then call `forceOnNetworkChange` on the same interface. The build
+  has then already finished; share the two files with `kdeconnect-cli --share`.
+- Two firmware slots (A/B): the watch runs from one and an update is written to the other. Each `.pbz`
+  is linked for one slot, which is why every obelix and getafix build makes `_slot0` and `_slot1`.
+  The Pebble app only accepts the image for the slot that is **not** running, so the file that
+  worked last time is refused ("did not parse") once the watch has booted it. Flash the other one.
+  The running slot is in the boot log (`Boot slot: N`). Keep both files on the phone, and never
+  repack both into one bundle or edit the manifest.
+- On the phone: Pebble app -> Settings -> debug options -> Devices -> the watch -> Firmware Update
+  Debug -> Sideload FW, and pick the slot the app asks for. From the PC instead:
+  `tools/flash_firmware.py build/minimed-...-<desc>` picks the right slot.
+- After a flash, launch the glucose watchface once with the phone connected
+  (`.agents/WATCHFACE.md`).
 
 ### Logs and coredumps
 
-All of these go through the Pebble app's Developer Connection (Settings -> Developer Connection),
-a WebSocket on port 9000. Over USB: `adb forward tcp:9000 tcp:9000`. Over Wi-Fi, pass
-`--phone <phone-ip>`. Flashing or restarting the app usually turns Developer Connection off
-again; a refused connection on port 9000 means that.
+All of these go through the Pebble app's Developer Connection (Settings -> Developer Connection), a
+WebSocket on port 9000. Over USB: `adb forward tcp:9000 tcp:9000`. Over Wi-Fi, pass
+`--phone <phone-ip>`. A flash or an app restart usually turns it off again; a refused connection on
+port 9000 means that.
 
-- Flash logs: `tools/dump_flash_logs.py --phone <ip> -g 0 --dict build/<build>.loghash.json`.
-  `-g 0` is the current boot, `-g 1` the previous one. The dict must match the firmware that
-  wrote the log, or lines stay as `NL:xxxx`; the boot line `Commit: <hash>` says which build.
-  Watchface and app `APP_LOG` lines are in the flash log too, tagged `WF:` / `APP:`.
-- Coredumps: `tools/fetch_coredump.py --phone <ip> -o <file>`. A complete fetch also marks the
-  dump read on the watch, so the next crash gets a fresh one. Decode with
-  `tools/analyze_coredump.py <elf> <core>`, using the archived ELF whose build ID matches the core
-  (`arm-none-eabi-readelf -n <elf>`); the dump can be from an older build than the running one.
-  The host has neither `construct` nor an ARM GDB, so run `tools/readcore.py` and
-  `arm-none-eabi-gdb` (`/opt/pebbleos-sdk/arm-none-eabi/bin`) inside `pebbleos-minimed:v13`.
-- The on-watch log (MiniMed app) shows the last few `minimed_sake_log` lines without a phone.
+- Flash logs: `tools/dump_flash_logs.py --phone <ip> -g 0 --dict build/<build>.loghash.json`. `-g 0`
+  is the current boot, `-g 1` the previous one (empty after a crash reboot, so then the core is the
+  only record of the crashed boot). The dictionary must belong to the firmware that wrote
+  the log, or lines stay as `NL:xxxx`; the boot line `Commit: <hash>` says which build. The log is a
+  ring that holds about 8 hours, so pull it the same day. Watchface and app `APP_LOG` lines are in it
+  too, tagged `WF:` and `APP:`.
+- Coredumps: `tools/fetch_coredump.py --phone <ip> -o <file>`. A complete fetch marks the dump read on
+  the watch, so the next crash gets a fresh one. Decode with `tools/analyze_coredump.py <elf> <core>`
+  using the archived ELF whose build ID matches (`arm-none-eabi-readelf -n <elf>`); the dump can be
+  from an older build than the running one. The host has neither `construct` nor an ARM GDB, so run
+  `tools/readcore.py` and `arm-none-eabi-gdb` (`/opt/pebbleos-sdk/arm-none-eabi/bin`) inside the
+  image. After one real failure every later reset, a flash included, writes a core and flags it
+  unread, and an unread core under 24 hours old blocks the next real crash's core. Re-run
+  `fetch_coredump.py` (it acknowledges) after every flash.
+- The MiniMed app's own log shows the last few lines without a phone.
 
 ### Watchface (separate repo)
 
-The companion watchface is `pebble-glucose-watchface` (`pebble build`). Its `src/c/protocol.h`
-must stay byte-identical to `pebble/services/minimed/core/pebble_glucose_protocol.h`. The protocol
-spec lives in mortenfyhn/pebble-glucose-protocol (`PROTOCOL.md` is the source; headers are
-generated from it). New protocol keys and capability bits use experimental numbers (keys >= 1000),
-outside the reserved ranges.
-
-### Code map
-
-- `pebble/services/minimed/core/`: plain C, libc only. SAKE crypto, the pump protocol parsers
-  (CGM, IDD status, history, annunciations, IOB), the graph, the 30-minute predictor and the hypo
-  model, and `pebble_glucose_protocol.h`. No PebbleOS or NimBLE includes are allowed here: this is
-  what the watchapp or a standalone library reuses.
-- `pebble/services/minimed/`: the firmware service.
-  - `minimed_task.c`: the dedicated `PebbleTask_Minimed` (priority 1, deliberately not under the
-    task watchdog), its event queue and timers.
-  - `minimed_session.c`: the pump session (exchange serialiser, setup chain, backfill, alerts,
-    reminders). Event-driven; never calls NimBLE.
-  - `minimed_forecast.c`, `minimed_hypo_check.c` and `minimed_meal_check.c`: the 30-minute forecast,
-    the hypo model and the meal detector, fed by the session. Each can be compiled out
-    (`CONFIG_MINIMED_PREDICTOR`, `CONFIG_MINIMED_HYPO`, `CONFIG_MINIMED_MEAL`, in
-    `pebble/services/minimed/Kconfig`); the session then calls empty
-    inline stand-ins from their headers. Total IOB's basal part (`core/minimed_basal_iob.c`) does
-    not depend on any of them.
-  - `minimed_transport.h`: GATT client ops on named characteristics, results posted as events.
-    Mirrors the SDK's `ble_client_*` API on purpose.
-  - `minimed_sake_sender.c`: the watchface sink (loopback CommSession, one push per completed op).
-  - `minimed_settings.c`: user settings, set in the MiniMed app's menu.
-- `subsys/bluetooth/`: only what needs NimBLE. `minimed_transport_nimble.c` (the transport),
-  `minimed_sake_service.c` (SAKE GATT server, handshake, advertising payload, pairing window),
-  hooks in `advert.c`, `init.c`, `nimble_store.c`. On radio-less boards (`CONFIG_BT_HCI_FAKE`,
-  i.e. QEMU) `minimed_fake_pump.c` replaces the transport and the cipher.
-- `pebble/popups/minimed_*` and `pebble/apps/system/minimed_sake_app.c`: the MiniMed app's menu (log,
-  mode, settings, forget pump) and the alert popups.
-- `pebble/services/minimed/stubs/`: link stand-ins for upstream code a MiniMed build leaves out, each
-  behind its own `CONFIG_MINIMED_STUB_*` flag; the stubbed files themselves stay untouched. Today
-  only voice (`CONFIG_MINIMED_STUB_VOICE`), which asterix needs to fit its flash.
-- Enabled by `CONFIG_MINIMED_SAKE` (`subsys/bluetooth/Kconfig`); everything above is compiled out
-  without it. The NimBLE security settings it needs (legacy pairing, two connections) are Kconfig
-  defaults in `subsys/bluetooth/Kconfig.defconfig`.
+The companion watchface is `pebble-glucose-watchface` (`pebble build`). Its `src/c/protocol.h` must
+stay byte-identical to `pebble/services/minimed/core/pebble_glucose_protocol.h`. The spec is
+mortenfyhn/pebble-glucose-protocol (`PROTOCOL.md` is the source; the headers are generated from it).
+New protocol keys and capability bits use experimental numbers (keys >= 1000), outside the reserved
+ranges. The code map is in `.agents/PROGRESS.md`.
 
 ### Keeping the fork easy to rebase
 
-Each upstream release is integrated by rebasing the dev branch onto the new release tag, not by
-merging the release in. Write fork code so that this stays cheap:
-
-- Put fork code in new files and directories (`pebble/services/minimed/`, `subsys/bluetooth/minimed_*`,
-  `pebble/popups/minimed_*`, `tools/minimed*`), not in upstream files.
+- Put fork code in new files and directories (`pebble/services/minimed/`,
+  `subsys/bluetooth/minimed_*`, `pebble/popups/minimed_*`, `tools/minimed*`), not in upstream files.
 - Change upstream files only with small hooks, such as one include and one call guarded by
-  `#ifdef CONFIG_MINIMED_SAKE`. Prefer upstream extension points (a Kconfig default, a CMake
-  exclude, a callback) over editing upstream logic.
+  `#ifdef CONFIG_MINIMED_SAKE`. Prefer upstream extension points (a Kconfig default, a CMake exclude,
+  a callback) over editing upstream logic.
+- `pebble/services/minimed/core/` is plain C with libc only. No PebbleOS or NimBLE include is allowed
+  there. It is what a watchapp or a standalone library will reuse.
 - Do not reformat, reorder or rename upstream code, and do not fix upstream style in passing.
-- Before refactoring fork code, make sure tests cover it: the host tests
-  (`make -C tools/minimed_sake_hosttest run`) for `core/`, `pbl test` for upstream code. Add the
-  tests first if they are missing, and keep them passing through the refactor.
-- Every commit must build for asterix and obelix and pass the host tests and
-  `pbl test --no-images`, so that history stays bisectable.
+- Before refactoring fork code, make sure tests cover it (the host tests for `core/`, `pbl test` for
+  upstream code). Add the tests first if they are missing, and keep them passing.
+- Keep the upstream sections of this file as they are. Fork rules go in this section.
 
 ### Environment gotchas
 
@@ -332,32 +317,27 @@ merging the release in. Write fork code so that this stays cheap:
   the uv tools with `uv tool install --reinstall --python 3.13 pebble-tool --with construct==2.5.3
   --with pyelftools` (and `gitlint-core`), and recreate the SDK's `.venv` under
   `~/.local/share/pebble-sdk/SDKs/<ver>/` from `sdk-core/requirements.txt`.
+- `git clang-format` refuses to run with unstaged changes. Stage first, or pass `HEAD~1` after the
+  commit and amend.
+- gitlint's UC3 rule rejects the maintainers' `users.noreply.github.com` author address. That warning
+  is expected on every commit in this fork.
 - The phone's IP changes between networks; ask for it rather than guessing.
-- gitlint's UC3 rule rejects the maintainers' `users.noreply.github.com` author address; that
-  warning is expected on every commit in this fork.
-- The host tests are blind to locks: `stubs_mutex.h` makes `mutex_lock()` a no-op, so a
-  lock-ordering or reentrancy bug passes the suite and then hangs the watch. Do per-bond lookups in
-  a second pass after a `for_each_ble_pairing` iteration returns, never from inside its callback.
+- The tests are blind to locks: the fakes (`tests/fakes/fake_mutex.h`) never block, and the `core/`
+  host tests take no locks, so a lock-ordering or reentrancy bug passes the suite and hangs the watch. Do per-bond lookups in a second pass after a
+  `for_each_ble_pairing` iteration returns, never from inside its callback.
 
 ### Sibling checkouts
 
-Some fork notes cite files in sibling checkouts that are not part of this repository and whose
-paths move; check before trusting one:
+Some notes cite files in sibling checkouts that are not part of this repository. Their paths move;
+check before trusting one.
 
-- `../Documentation/` - the pump protocol source of truth (`sake.md`, `idd-service.md`,
-  `cgm-service.md`, `bluetooth.md`, `key_databases.md`, ...). Update it eagerly with confirmed
-  facts.
-- `../xdrip-pebble-archive/PythonPumpConnector/PythonSake/pysake/` - a readable SAKE reference with
+- `../Documentation/`: the pump protocol source of truth (`sake.md`, `idd-service.md`,
+  `cgm-service.md`, `bluetooth.md`, `key_databases.md`, ...). Update it with confirmed facts.
+- `../xdrip-pebble-archive/PythonPumpConnector/PythonSake/pysake/`: a readable SAKE reference with
   public test vectors (`constants.py`).
-- `../minimed-pebble-bridge/glycemicgpt/plugins/shipped/medtronic/` - the working Kotlin bridge to
-  port from.
+- `../minimed-pebble-bridge/glycemicgpt/plugins/shipped/medtronic/`: the working Kotlin bridge to port
+  from.
 - Public: [mortenfyhn/pebble-glucose-protocol](https://github.com/mortenfyhn/pebble-glucose-protocol)
-  (the wire format and its `PROTOCOL.md` source), and the companion watchface
-  [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface)
-  (a sibling checkout when changing the watchface side).
-
-### Git
-
-- Always start AI-written posts (PRs, issues, etc.) with a disclaimer like:
-  `🤖 Written by an AI at <Name>'s request`.
-- Do not comment on GitHub or upstream; Morten does that himself.
+  (the wire format and its `PROTOCOL.md` source) and
+  [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface) (a
+  sibling checkout when changing the watchface side).
