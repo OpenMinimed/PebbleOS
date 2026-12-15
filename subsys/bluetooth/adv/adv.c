@@ -11,6 +11,9 @@
 #include <pbl/util/math.h>
 
 #include <host/ble_hs.h>
+#ifdef CONFIG_MINIMED_SAKE
+#include "../minimed_sake_service.h"
+#endif
 
 PBL_LOG_MODULE_DEFINE(bt_adv, CONFIG_BT_ADV_LOG_LEVEL);
 
@@ -25,7 +28,7 @@ static struct ble_gap_event_listener s_listener;
 static const struct pbl_bt_adv_config *s_config;
 static uint8_t s_connections;
 #ifdef CONFIG_MINIMED_SAKE
-static const struct pbl_bt_adv *s_adv_fail_logged;
+static uint16_t s_pump_conn = BLE_HS_CONN_HANDLE_NONE;
 #endif
 static const struct pbl_bt_adv *s_airing;
 static bool s_airing_short;
@@ -52,6 +55,33 @@ static bool prv_host_unsynced(void) {
   return true;
 }
 #endif
+
+#ifdef CONFIG_MINIMED_SAKE
+/* With every connection slot taken nothing can start. A disconnect brings advertising back. */
+static bool prv_is_full(void) {
+  return s_connections >= MYNEWT_VAL(BLE_MAX_CONNECTIONS);
+}
+
+/* The pump's link does not count: with only the pump connected the phone must find the watch. */
+static void prv_note_pump(uint16_t conn_handle) {
+  struct ble_gap_conn_desc desc;
+
+  if (ble_gap_conn_find(conn_handle, &desc) == 0 &&
+      minimed_sake_conn_is_pump(conn_handle, &desc.peer_id_addr)) {
+    s_pump_conn = conn_handle;
+  }
+}
+#endif
+
+/* The connections that hold back adverts not meant to air while connected. */
+static uint8_t prv_holding_connections(void) {
+#ifdef CONFIG_MINIMED_SAKE
+  if (s_pump_conn != BLE_HS_CONN_HANDLE_NONE && s_connections > 0) {
+    return s_connections - 1;
+  }
+#endif
+  return s_connections;
+}
 
 static void prv_set_airing(const struct pbl_bt_adv *adv, bool short_interval) {
   if (adv == s_airing && (adv == nullptr || short_interval == s_airing_short)) {
@@ -116,12 +146,18 @@ static void prv_update(void) {
   if (s_config != nullptr) {
     for (size_t i = 0; i < s_config->num_advs; i++) {
       if (s_config->advs[i]->enabled &&
-          (s_connections == 0 || s_config->advs[i]->while_connected)) {
+          (prv_holding_connections() == 0 || s_config->advs[i]->while_connected)) {
         adv = s_config->advs[i];
         break;
       }
     }
   }
+
+#ifdef CONFIG_MINIMED_SAKE
+  if (prv_is_full()) {
+    adv = nullptr;
+  }
+#endif
 
   if (adv == nullptr) {
     pbl_delayed_work_cancel(&s_work);
@@ -152,28 +188,12 @@ static void prv_update(void) {
   prv_silence();
   rc = prv_air(adv, short_interval);
   if (rc != 0) {
-#ifdef CONFIG_MINIMED_SAKE
-    // Both links up: the connection pool is full and this retry repeats every second. Log once
-    // per failure episode, like the old advertising scheduler did. The retry itself is
-    // load-bearing: it puts the advert back on air the moment a slot frees. Keyed on the failed
-    // advertisement, so another advert succeeding between retries does not re-arm the log.
-    if (s_adv_fail_logged != adv) {
-      s_adv_fail_logged = adv;
-      PBL_LOG_ERR("Could not advertise (%d)", rc);
-    }
-#else
     PBL_LOG_ERR("Could not advertise (%d)", rc);
-#endif
     pbl_delayed_work_reschedule(&pbl_sys_workq, &s_work,
                                 PBL_TICKS(PBL_MIN(next - now, (uint64_t)RETRY_S * PBL_TICK_HZ)));
     return;
   }
 
-#ifdef CONFIG_MINIMED_SAKE
-  if (s_adv_fail_logged == adv) {
-    s_adv_fail_logged = nullptr;
-  }
-#endif
   PBL_LOG_DBG("Advertising at the %s interval", short_interval ? "short" : "long");
   prv_set_airing(adv, short_interval);
 }
@@ -227,12 +247,20 @@ static int prv_gap_event(struct ble_gap_event *event, void *arg) {
       /* A connection that failed ended the advertising all the same. */
       if (event->connect.status == 0 && s_connections < UINT8_MAX) {
         s_connections++;
+#ifdef CONFIG_MINIMED_SAKE
+        prv_note_pump(event->connect.conn_handle);
+#endif
       }
       prv_set_airing(nullptr, false);
     } else {
       if (s_connections > 0) {
         s_connections--;
       }
+#ifdef CONFIG_MINIMED_SAKE
+      if (event->disconnect.conn.conn_handle == s_pump_conn) {
+        s_pump_conn = BLE_HS_CONN_HANDLE_NONE;
+      }
+#endif
       prv_resume();
     }
     prv_update();
@@ -250,6 +278,9 @@ void pbl_bt_adv_start(const struct pbl_bt_adv_config *config) {
   }
   s_config = config;
   s_connections = 0;
+#ifdef CONFIG_MINIMED_SAKE
+  s_pump_conn = BLE_HS_CONN_HANDLE_NONE;
+#endif
   s_airing = nullptr;
   s_churn_count = 0;
   pbl_mutex_unlock(&s_lock);
@@ -298,6 +329,9 @@ void pbl_bt__adv_handle_sync(void) {
   if (s_config != nullptr) {
     /* The controller forgot what it aired. */
     s_connections = 0;
+#ifdef CONFIG_MINIMED_SAKE
+    s_pump_conn = BLE_HS_CONN_HANDLE_NONE;
+#endif
     prv_set_airing(nullptr, false);
     prv_update();
   }
