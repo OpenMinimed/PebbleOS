@@ -84,7 +84,7 @@ else
 fi
 CORE_CFG+=$extra_cfg
 BOARD_NORM=${BOARD//@/_}                        # obelix_pvt, getafix_dvt2 (the bundle name has no @revision)
-RELEASE_TAG=${RELEASE_TAG:-v4.47.9}              # release-form tag stamped into the bundle
+RELEASE_TAG=${RELEASE_TAG:-v4.48.9}              # release-form tag stamped into the bundle
 
 # BOARD_SHORT keeps the build/ listing unambiguous when the same desc is built for both watches.
 case "$profile" in
