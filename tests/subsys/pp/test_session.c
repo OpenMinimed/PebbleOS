@@ -178,6 +178,36 @@ void test_session__system_events(void) {
   cl_assert_equal_i(s_app_events_closed, 0);
 }
 
+void test_session__app_session_is_not_the_phone(void) {
+  struct pbl_pp_session *session = pbl_pp_session_open(&s_console, PBL_PP_DESTINATION_APP);
+
+  cl_assert_equal_b(pbl_pp_session_is_system(session), false);
+  cl_assert(pbl_pp_session_get_system() == nullptr);
+  cl_assert(pbl_pp_session_get_app() == nullptr);
+  cl_assert_equal_i(s_system_events_open, 0);
+  cl_assert_equal_i(s_app_events_open, 1);
+
+  pbl_pp_session_close(session);
+  cl_assert_equal_b(pbl_pp_session_is_system(session), false);
+  cl_assert_equal_i(s_system_events_closed, 0);
+  cl_assert_equal_i(s_app_events_closed, 1);
+}
+
+void test_session__app_session_leaves_the_system_session(void) {
+  struct pbl_pp_session *gatt = pbl_pp_session_open(&s_gatt, PBL_PP_DESTINATION_HYBRID);
+  struct pbl_pp_session *app = pbl_pp_session_open(&s_console, PBL_PP_DESTINATION_APP);
+
+  cl_assert_equal_i(s_close_count, 0);
+  cl_assert(pbl_pp_session_get_system() == gatt);
+  cl_assert(pbl_pp_session_get_app() == gatt);
+
+  pbl_pp_session_close(gatt);
+  cl_assert(pbl_pp_session_get_system() == nullptr);
+  cl_assert(pbl_pp_session_get_app() == nullptr);
+
+  pbl_pp_session_close(app);
+}
+
 void test_session__hybrid_events(void) {
   struct pbl_pp_session *session = pbl_pp_session_open(&s_gatt, PBL_PP_DESTINATION_HYBRID);
   cl_assert_equal_p(pbl_pp_session_get_system(), session);

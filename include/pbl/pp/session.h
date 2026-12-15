@@ -52,6 +52,8 @@ enum pbl_pp_destination : uint8_t {
   PBL_PP_DESTINATION_SYSTEM,
   /** Both the system and PebbleKit apps, e.g. the Pebble Android app. */
   PBL_PP_DESTINATION_HYBRID,
+  /** Only the app that is handed the session: never picked as the system or PebbleKit session. */
+  PBL_PP_DESTINATION_APP,
 };
 
 /** @brief Session listener. Defined with PBL_PP_SESSION_LISTENER_DEFINE(). */
@@ -95,6 +97,14 @@ struct pbl_pp_session *pbl_pp_session_get_system(void);
  * @return The hybrid session of the transport with the highest priority, or NULL if none is open.
  */
 struct pbl_pp_session *pbl_pp_session_get_app(void);
+
+/**
+ * @brief Check whether a session reaches the phone's system.
+ *
+ * @param session Session, open or closing.
+ * @return False for a @ref PBL_PP_DESTINATION_APP session, or if @p session is not open.
+ */
+bool pbl_pp_session_is_system(const struct pbl_pp_session *session);
 
 struct pbl_pp_transport;
 

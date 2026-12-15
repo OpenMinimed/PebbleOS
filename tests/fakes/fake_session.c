@@ -74,6 +74,10 @@ struct pbl_pp_session *pbl_pp_session_get_app(void) {
   return prv_get_hybrid();
 }
 
+bool pbl_pp_session_is_system(const struct pbl_pp_session *session) {
+  return prv_is_open(session) && session->destination != PBL_PP_DESTINATION_APP;
+}
+
 void pbl_pp_session_reset(struct pbl_pp_session *session) {
   cl_assert_(false, "Not implemented: pbl_pp_session_reset");
 }
