@@ -2457,9 +2457,18 @@ static void section_meal(void) {
   MinimedPredictWindow w;
   memset(&w, 0, sizeof(w));
   for (int k = 0; k < MINIMED_PREDICT_WINDOW; k++) {
-    w.bg[k] = 120.0f;
+    w.bg[k] = 130.0f;
   }
   check("a flat trace is open to an alert", minimed_meal_gate_open(&w));
+  w.bg[47] = 125.0f;
+  check("a newest reading under 7.0 mmol/L (126 mg/dL) closes the gate",
+        !minimed_meal_gate_open(&w));
+  w.bg[47] = 126.0f;
+  check("126 mg/dL (7.0 mmol/L) does not", minimed_meal_gate_open(&w));
+  w.bg[47] = 130.0f;
+  w.bg[46] = 100.0f;
+  check("a lower reading before the newest does not", minimed_meal_gate_open(&w));
+  w.bg[46] = 130.0f;
   w.ins[46] = 4.0f;
   check("a bolus alone does not close the gate (the pump corrects a rise)",
         minimed_meal_gate_open(&w));
@@ -2489,13 +2498,13 @@ static void section_meal(void) {
   check("69 mg/dL (3.8 mmol/L) closes the gate", !minimed_meal_gate_open(&w));
   w.bg[43] = 70.0f;
   check("70 mg/dL (3.9 mmol/L) does not", minimed_meal_gate_open(&w));
-  w.bg[43] = 120.0f;
+  w.bg[43] = 130.0f;
   w.bg[41] = 65.0f; // 30 minutes ago
   check("a low 30 minutes ago closes the gate", !minimed_meal_gate_open(&w));
-  w.bg[41] = 120.0f;
+  w.bg[41] = 130.0f;
   w.bg[40] = 65.0f; // 35 minutes ago
   check("a low 35 minutes ago does not", minimed_meal_gate_open(&w));
-  w.bg[40] = 120.0f;
+  w.bg[40] = 130.0f;
   w.bg[30] = 65.0f;
   check("a low older than that does not", minimed_meal_gate_open(&w));
 

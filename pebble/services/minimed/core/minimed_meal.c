@@ -16,6 +16,7 @@
 #define BOLUS_U 0.5f
 #define LOW_MGDL 70.0f // 3.9 mmol/L: below it a snack to treat a low is likely, not a meal
 #define LOW_CELLS 6    // how far back a low counts: 30 minutes
+#define MEAL_MIN_MGDL 126.0f // 7.0 mmol/L: below it a slow rise is a morning rise, not a meal
 #define CARB_CELLS 9   // how far back any carb entry counts: 45 minutes
 #define MEAL_G     15.0f // a carb entry above it is a meal, which counts back the whole window
 
@@ -135,7 +136,10 @@ bool minimed_meal_gate_open(const MinimedPredictWindow *in) {
   // A meal in the last 4 hours, or any entry in the last 45 minutes: the rise is announced. A meal
   // rises for longer than 45 minutes; a snack of 15 g or less does not cover a forgotten meal. A
   // bolus alone does not close the gate: the pump's auto corrections follow a rise, and a forgotten
-  // meal makes one.
+  // meal makes one. No alert while the newest reading is under MEAL_MIN_MGDL.
+  if (in->bg[NEW] < MEAL_MIN_MGDL) {
+    return false;
+  }
   for (int k = 0; k <= NEW; k++) {
     const float grams = in->carb[k];
     if (grams > MEAL_G || (grams > 0.0f && k >= NEW - CARB_CELLS)) {

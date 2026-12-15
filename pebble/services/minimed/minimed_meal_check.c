@@ -20,9 +20,9 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 // A meal nobody has bolused for yet: the model scores every live reading, the gate drops the cases
 // a bolus, a recent low or a hypo model alert explain (the snack that treats a low looks like a
-// meal), and one alert per cooldown at most. The model was fitted on a
-// window with at most two missing readings in the last hour; fewer real readings than MIN_CELLS in
-// the 4-hour window means the detector has not seen enough of the trace to be trusted.
+// meal) and a reading under 7.0 mmol/L, and one alert per cooldown at most. The model was fitted on
+// a window with at most two missing readings in the last hour; fewer real readings than MIN_CELLS
+// in the 4-hour window means the detector has not seen enough of the trace to be trusted.
 #define MEAL_COOLDOWN_SECS (2 * 60 * 60)
 #define MEAL_MIN_CELLS     40
 #define MEAL_HYPO_SECS     (30 * 60) // a treat-level hypo score this recently closes the gate
