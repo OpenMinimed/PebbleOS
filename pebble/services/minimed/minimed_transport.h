@@ -29,9 +29,6 @@ typedef enum {
   MinimedChrIddStatus,        //!< IDD 0x0102, read, SAKE-encrypted
   MinimedChrIddRacp,          //!< IDD 0x2A52, write + indicate, plaintext
   MinimedChrIddHistory,       //!< IDD 0x0108, notify, SAKE-encrypted per fragment
-  MinimedChrIddAnnuncStatus,  //!< IDD 0x0103, read, SAKE-encrypted: the annunciation shown now
-  MinimedChrIddCommandCp,     //!< IDD 0x0106, write + indicate, SAKE-encrypted
-  MinimedChrIddCommandData,   //!< IDD 0x0107, notify, SAKE-encrypted
 
   MinimedChrBattery,         //!< 0x2A19
   MinimedChrSessionRunTime,  //!< 0x2AAB

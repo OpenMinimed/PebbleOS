@@ -57,7 +57,6 @@ enum {
   TimerHeap, // fixed-interval kernel heap watch
   TimerDevinfo,
   TimerSensorInfo,
-  TimerAnnuncProbe, // start of the Snooze/Confirm probe, then its per-command timeout
   TimerReminder,    // once a minute, with or without a pump link: set reminders
   TimerCount
 };
@@ -83,10 +82,6 @@ enum {
   TagSensorExpSub,
   TagSessionStartRead,
   TagSensorStartRead, // PEND_SENSOR_START: re-read the session start after a sensor change
-  TagProbeSubData,
-  TagProbeSubCp,
-  TagProbeStatusRead,
-  TagProbeWrite,
   TagPumpClockRead,
 };
 
@@ -205,7 +200,6 @@ static void prv_sensorinfo_log_raw(const char *name, const uint8_t *raw, uint16_
 static bool prv_sensorinfo_log_value(const char *name, const uint8_t *raw, uint16_t n,
                                      uint8_t *plain_out, uint16_t *plain_len_out);
 static void prv_sensor_start_update(const uint8_t *plain, uint16_t len);
-static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len);
 
 // True between LinkUp and LinkDown: events for a link that is gone are dropped.
 static bool s_link_up;
@@ -1339,10 +1333,6 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     }
     return;
   }
-  if (chr == MinimedChrIddCommandCp || chr == MinimedChrIddCommandData) {
-    prv_annunc_probe_notify(data, len);
-    return;
-  }
   if (chr == MinimedChrCgmMeasurement) {
     uint8_t plain[24];
     uint16_t plain_len = 0;
@@ -2392,196 +2382,6 @@ static void prv_poll_timer(void) {
   minimed_task_timer_start(TimerPoll, secs * 1000);
 }
 
-// ---- Snooze/Confirm Annunciation probe ----
-// Does the pump implement the standard IDS Snooze Annunciation (0x0f69) and Confirm Annunciation
-// (0x0f99) commands on the IDD Command Control Point? MiniMed Mobile never sends them, so nobody
-// knows. Once per boot, send each with an instance ID no annunciation has (0xFFFF) and log the
-// answer: "Procedure not applicable" (0x74) means the opcode is implemented and just found no such
-// annunciation; "Opcode not supported" (0x70) means it is not. The bogus ID is what keeps this a
-// pure probe: no real alarm is ever snoozed or dismissed. The current annunciation is read and
-// logged first, for the instance ID a later real Confirm would use.
-#define ANNUNC_PROBE_DELAY_SECS   45
-#define ANNUNC_PROBE_TIMEOUT_SECS 10
-#define ANNUNC_PROBE_INSTANCE     0xFFFF
-#define IDD_CMD_RESPONSE_CODE     0x0F55
-#define IDD_CMD_SNOOZE            0x0F69
-#define IDD_CMD_SNOOZE_RESPONSE   0x0F96
-#define IDD_CMD_CONFIRM           0x0F99
-#define IDD_CMD_CONFIRM_RESPONSE  0x0FA5
-static bool s_annunc_probe_done;     // once per boot, like the devinfo sweep
-static uint16_t s_annunc_probe_wait; // the command awaiting its answer; 0 = none
-static char s_annunc_probe_line[96];
-
-static const char *prv_idd_response_name(uint8_t code) {
-  switch (code) {
-    case 0x0F:
-      return "success";
-    case 0x70:
-      return "opcode not supported";
-    case 0x71:
-      return "invalid operand";
-    case 0x72:
-      return "procedure not completed";
-    case 0x73:
-      return "parameter out of range";
-    case 0x74:
-      return "procedure not applicable (opcode implemented)";
-    case 0x75:
-      return "plausibility check failed";
-    default:
-      return "?";
-  }
-}
-
-static const char *prv_probe_cmd_name(uint16_t op) {
-  return op == IDD_CMD_SNOOZE ? "snooze" : "confirm";
-}
-
-static void prv_annunc_probe_finish(void) {
-  s_annunc_probe_wait = 0;
-  s_annunc_probe_done = true;
-  minimed_task_timer_stop(TimerAnnuncProbe);
-  PBL_LOG_DBG("minimed: annunc probe done");
-}
-
-static void prv_annunc_probe_send(uint16_t op) {
-  const uint8_t plain[] = {
-    (uint8_t)op, (uint8_t)(op >> 8), (uint8_t)ANNUNC_PROBE_INSTANCE,
-    (uint8_t)(ANNUNC_PROBE_INSTANCE >> 8)
-  };
-  uint8_t enc[sizeof(plain) + 3];
-  uint16_t enc_len = 0;
-  MinimedGattStatus status = {0};
-  if (!minimed_sake_encrypt(plain, sizeof(plain), enc, &enc_len) ||
-      !minimed_transport_write(MinimedChrIddCommandCp, enc, enc_len, TagProbeWrite, &status)) {
-    PBL_LOG_DBG("minimed: annunc probe %s: not sent (rc=0x%04x)", prv_probe_cmd_name(op),
-                 status.code);
-    if (op == IDD_CMD_SNOOZE) {
-      prv_annunc_probe_send(IDD_CMD_CONFIRM);
-    } else {
-      prv_annunc_probe_finish();
-    }
-    return;
-  }
-  s_annunc_probe_wait = op;
-  minimed_task_timer_start(TimerAnnuncProbe, ANNUNC_PROBE_TIMEOUT_SECS * 1000);
-}
-
-// The awaited command got its answer (or none): log it, then move on to the next one.
-static void prv_annunc_probe_next(void) {
-  const uint16_t done = s_annunc_probe_wait;
-  s_annunc_probe_wait = 0;
-  if (done == IDD_CMD_SNOOZE) {
-    prv_annunc_probe_send(IDD_CMD_CONFIRM);
-  } else {
-    prv_annunc_probe_finish();
-  }
-}
-
-static void prv_annunc_probe_notify(const uint8_t *data, uint16_t len) {
-  uint8_t plain[24];
-  uint16_t n = 0;
-  if (!minimed_sake_decrypt(data, len, plain, sizeof(plain), &n)) {
-    PBL_LOG_DBG("minimed: annunc probe: undecryptable command response (%u bytes)", (unsigned)len);
-    return;
-  }
-  size_t off =
-      (size_t)snprintf(s_annunc_probe_line, sizeof(s_annunc_probe_line), "annunc probe resp ");
-  off = prv_append_hex(s_annunc_probe_line, sizeof(s_annunc_probe_line), off, plain, n);
-  PBL_LOG_INFO("minimed: %s", s_annunc_probe_line);
-  if (n < 2 || s_annunc_probe_wait == 0)
-    return;
-  const uint16_t op = (uint16_t)(plain[0] | (plain[1] << 8));
-  if (op == IDD_CMD_RESPONSE_CODE && n >= 5) {
-    const uint16_t req = (uint16_t)(plain[2] | (plain[3] << 8));
-    if (req != s_annunc_probe_wait)
-      return;
-    PBL_LOG_DBG("minimed: annunc probe %s -> 0x%02x %s", prv_probe_cmd_name(req), plain[4],
-                 prv_idd_response_name(plain[4]));
-    char line[40];
-    snprintf(line, sizeof(line), "%s -> 0x%02x", prv_probe_cmd_name(req), plain[4]);
-    minimed_sake_log(line);
-    prv_annunc_probe_next();
-  } else if ((op == IDD_CMD_SNOOZE_RESPONSE && s_annunc_probe_wait == IDD_CMD_SNOOZE) ||
-             (op == IDD_CMD_CONFIRM_RESPONSE && s_annunc_probe_wait == IDD_CMD_CONFIRM)) {
-    // A success response for an ID that should not exist: note it, and still wait for the
-    // Response Code indication that ends the command.
-    PBL_LOG_DBG("minimed: annunc probe %s: success response (opcode implemented)",
-                 prv_probe_cmd_name(s_annunc_probe_wait));
-  }
-}
-
-static void prv_annunc_probe_timer(void) {
-  if (s_annunc_probe_wait != 0) {
-    PBL_LOG_DBG("minimed: annunc probe %s: no response in %u s",
-                 prv_probe_cmd_name(s_annunc_probe_wait), ANNUNC_PROBE_TIMEOUT_SECS);
-    prv_annunc_probe_next();
-    return;
-  }
-  if (s_annunc_probe_done)
-    return;
-  if (!HAVE(MinimedChrIddCommandCp) || !HAVE(MinimedChrIddCommandData)) {
-    PBL_LOG_DBG("minimed: annunc probe: no IDD Command CP/Data characteristic");
-    s_annunc_probe_done = true;
-    return;
-  }
-  PBL_LOG_DBG("minimed: annunc probe start");
-  MinimedGattStatus status;
-  if (!minimed_transport_subscribe(MinimedChrIddCommandData, false, TagProbeSubData, &status)) {
-    PBL_LOG_DBG("minimed: annunc probe: command data sub rc=0x%04x", status.code);
-    s_annunc_probe_done = true;
-  }
-}
-
-static void prv_annunc_probe_done(const MinimedEvent *e) {
-  MinimedGattStatus status;
-  switch (e->tag) {
-    case TagProbeSubData:
-      if (!e->status.ok ||
-          !minimed_transport_subscribe(MinimedChrIddCommandCp, true, TagProbeSubCp, &status)) {
-        PBL_LOG_DBG("minimed: annunc probe: subscribe failed err=0x%04x", e->status.code);
-        s_annunc_probe_done = true;
-      }
-      return;
-    case TagProbeSubCp:
-      if (!e->status.ok) {
-        PBL_LOG_DBG("minimed: annunc probe: command CP sub err=0x%04x", e->status.code);
-        s_annunc_probe_done = true;
-        return;
-      }
-      if (!HAVE(MinimedChrIddAnnuncStatus) ||
-          !minimed_transport_read(MinimedChrIddAnnuncStatus, TagProbeStatusRead, &status)) {
-        prv_annunc_probe_send(IDD_CMD_SNOOZE);
-      }
-      return;
-    case TagProbeStatusRead: {
-      uint8_t plain[24];
-      uint16_t n = 0;
-      if (e->status.ok && minimed_sake_decrypt(e->data, e->len, plain, sizeof(plain), &n) &&
-          n >= 6) {
-        // Flags(1) | instance ID(2) | type(2, low 12 bits) | status(1): IDD Annunciation Status.
-        PBL_LOG_DBG("minimed: annunc status flags=%02x id=%u type=0x%03x status=0x%02x", plain[0],
-                     (unsigned)(plain[1] | (plain[2] << 8)),
-                     (unsigned)((plain[3] | (plain[4] << 8)) & 0x0fff), plain[5]);
-      } else {
-        PBL_LOG_INFO("minimed: annunc status read failed err=0x%04x len=%u", e->status.code,
-                     (unsigned)e->len);
-      }
-      prv_annunc_probe_send(IDD_CMD_SNOOZE);
-      return;
-    }
-    case TagProbeWrite:
-      if (!e->status.ok && s_annunc_probe_wait != 0) {
-        PBL_LOG_DBG("minimed: annunc probe %s: write err=0x%04x",
-                     prv_probe_cmd_name(s_annunc_probe_wait), e->status.code);
-        prv_annunc_probe_next();
-      }
-      return;
-    default:
-      return;
-  }
-}
-
 // ---- Connection setup: subscriptions, then polling ----
 
 // Begin the continuous CGM poll. IOB rides each poll only if the IDD SRCP char is usable; a
@@ -2593,9 +2393,6 @@ static void prv_start_polling(void) {
   minimed_task_timer_start(TimerBattery, BATTERY_FIRST_READ_DELAY_SECS * 1000);
   minimed_task_timer_start(TimerDevinfo, DEVINFO_READ_DELAY_SECS * 1000);
   minimed_task_timer_start(TimerSensorInfo, SENSORINFO_READ_DELAY_SECS * 1000);
-  if (!s_annunc_probe_done) {
-    minimed_task_timer_start(TimerAnnuncProbe, ANNUNC_PROBE_DELAY_SECS * 1000);
-  }
   // Push subscription, deliberately LAST and deliberately fire-and-forget. Everything that
   // matters (BG, IOB) is already polling by this point, so a failure here -- or no indication
   // ever arriving -- just leaves the 60 s poll running; push mode only engages on the first
@@ -2766,7 +2563,6 @@ static void prv_link_up(void) {
   minimed_task_timer_start(TimerHeap, HEAP_LOG_INTERVAL_SECS * 1000);
   memset(s_have, 0, sizeof(s_have)); // re-discovered per connection; a stale one could alias
   s_sensorinfo_done = false;
-  s_annunc_probe_wait = 0; // a probe command cut off by the disconnect gets no answer now
   s_rec_len = 0;
   s_srcp_len = 0;
   s_hist_len = 0;
@@ -2859,9 +2655,6 @@ static void prv_timer(uint8_t timer) {
     case TimerSensorInfo:
       prv_sensorinfo_timer();
       break;
-    case TimerAnnuncProbe:
-      prv_annunc_probe_timer();
-      break;
     default:
       break;
   }
@@ -2893,12 +2686,6 @@ static void prv_gatt_done(const MinimedEvent *e) {
       break;
     case TagSensorStartRead:
       prv_sensor_start_read_done(e);
-      break;
-    case TagProbeSubData:
-    case TagProbeSubCp:
-    case TagProbeStatusRead:
-    case TagProbeWrite:
-      prv_annunc_probe_done(e);
       break;
     case TagPumpClockRead:
       prv_pump_clock_read_done(e);
