@@ -15,6 +15,7 @@
 #include "minimed_glucose_format.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
+#include "shell/system_theme.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -59,7 +60,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   const int16_t scale = height >= 228 ? 5 : 3;
   const int16_t face_size = MINIMED_SMILEY_SIZE * scale;
 
-  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color()); // white in dark mode
   // With gaps in the data, say how much of the window the face is from.
   char title[32] = "Last 24 h";
   if (d->glucose_n > 0 && d->glucose_n < MINIMED_FACE_DAY_MIN_N) {

@@ -39,17 +39,17 @@ An empty ring means that there are too few readings.
 
 ## How it works
 
-The face of the last 24 hours comes from the [statistics](stats.md). A day of the history has its
-own counters, because the watch reads only the last 4 hours of readings again after a reboot. A day
-needs 70 % of its readings to have a face. The counters mark each 5-minute slot, so a reading that
-is read again is not counted twice.
+The face of the last 24 hours comes from the [statistics](stats.md). After a reboot the first
+connection reads the pump's history for them, which covers more than a day, so the face is there at
+once. The days of the history have their own saved counters, because the pump's history read does
+not reach a week back. A day needs 70 % of its readings to have a face. The counters mark each
+5-minute slot, so a reading that is read again is not counted twice.
 
 The counters are saved every half hour and at the start of a new day. A reboot loses at most the
-last half hour, and the next connection reads it again. A gap of more than 4 hours without a pump
-link stays a gap.
+last half hour, and the next connection reads it again. Without a reboot, a new connection reads
+only the last few hours, so a longer gap without a pump link stays a gap until the next reboot.
 
-The popup needs 90 % of the last 24 hours in the watch's memory. After a reboot the watch has only
-4 hours, so the popup cannot come for most of a day.
+The popup needs 90 % of the last 24 hours in the watch's memory.
 
 ## Cost
 

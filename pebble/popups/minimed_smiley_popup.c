@@ -19,6 +19,7 @@
 #include <pebble/services/evented_timer.h>
 #include <pebble/services/light.h>
 #include <pebble/services/notifications/do_not_disturb.h>
+#include <shell/system_theme.h>
 
 #define POPUP_TIMEOUT_MS (3 * 60 * 1000) // like a notification: give the watchface back
 
@@ -35,7 +36,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   const int16_t scale = bounds.size.h >= 228 ? 6 : 4;
   const int16_t face_size = MINIMED_SMILEY_SIZE * scale;
   const int16_t y = (bounds.size.h - face_size) / 2;
-  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_context_set_text_color(ctx, system_theme_get_fg_color()); // white in dark mode
   graphics_draw_text(ctx, "100% in range!", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                      GRect(0, y - 32, bounds.size.w, 28), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
