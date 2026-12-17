@@ -199,6 +199,7 @@ static void prv_status_publish_if_done(uint8_t completed_op);
 static MinimedSetReminder s_set_reminder;
 static MinimedSensorReminder s_sensor_reminder;
 static bool s_sensor_session_current;
+static int16_t s_sensor_msg_seen = -1; // sensor message of the last status read
 static bool s_watch_status_sent;
 static char s_watch_status[20];
 static uint32_t s_watch_status_start;
@@ -1871,6 +1872,12 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
         PBL_LOG_DBG("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
                      s_idd_st.flags);
       }
+      // A new sensor can start without a sensor flag from the pump, but its message moves.
+      if (s_sensor_msg_seen >= 0 && s_idd_st.sensor_msg != s_sensor_msg_seen &&
+          HAVE(MinimedChrCgmSessionStart)) {
+        s_pending |= PEND_SENSOR_START;
+      }
+      s_sensor_msg_seen = s_idd_st.sensor_msg;
     }
   } else {
     prv_log_gatt_err("st read", e->status, false);

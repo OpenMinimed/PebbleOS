@@ -57,7 +57,8 @@ changed last, as a date and a time in the local time zone, in the last row. The 
 The pump does not announce a reservoir change, so the watch infers it from the level. The first
 reading after a boot only sets the baseline. A reservoir change while the watch had no link to the
 pump, and no reading before it, is therefore not seen. A new sensor is seen at the next read,
-because the last session start is stored.
+because the last session start is stored. The watch reads the session start at each connection,
+when the pump flags a sensor change, and when the pump's sensor message changes.
 
 ### The question
 
