@@ -16,6 +16,10 @@ endif()
 if(NOT CONFIG_MINIMED_EXPORT)
   list(REMOVE_ITEM sources ${CMAKE_CURRENT_SOURCE_DIR}/core/minimed_export.c)
 endif()
+if(NOT CONFIG_MINIMED_SMILEY)
+  list(REMOVE_ITEM sources ${CMAKE_CURRENT_SOURCE_DIR}/minimed_days_store.c
+       ${CMAKE_CURRENT_SOURCE_DIR}/core/minimed_days.c)
+endif()
 if(NOT CONFIG_MINIMED_INVENTORY)
   list(REMOVE_ITEM sources ${CMAKE_CURRENT_SOURCE_DIR}/minimed_inventory_service.c
        ${CMAKE_CURRENT_SOURCE_DIR}/core/minimed_inventory.c)

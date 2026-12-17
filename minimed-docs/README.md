@@ -20,6 +20,7 @@ which runtime switch controls it and how much flash and RAM it costs.
 | Pump alerts as notifications | [pump-alerts.md](pump-alerts.md) | part of `CONFIG_MINIMED_SAKE` |
 | Reminders: infusion set, sensor, tank | [reminders.md](reminders.md) | part of `CONFIG_MINIMED_SAKE` |
 | Statistics view | [stats.md](stats.md) | part of `CONFIG_MINIMED_SAKE` |
+| Smiley of the day and its popup | [smiley.md](smiley.md) | `CONFIG_MINIMED_SMILEY` |
 | History export | [history-export.md](history-export.md) | `CONFIG_MINIMED_EXPORT` |
 | Supply inventory | [inventory.md](inventory.md) | `CONFIG_MINIMED_INVENTORY` |
 | MiniMed app and settings | [minimed-app.md](minimed-app.md) | part of `CONFIG_MINIMED_SAKE` |
@@ -39,6 +40,7 @@ For the build, flash and test procedure, see `AGENTS.md` and the fork notes in `
 | `CONFIG_MINIMED_MEAL` | on | `MINIMED_PREDICTOR` | The meal detector. Its alert is off until switched on in the app. |
 | `CONFIG_MINIMED_EXPORT` | on | `MINIMED_SAKE` | The history export. |
 | `CONFIG_MINIMED_INVENTORY` | on | `MINIMED_SAKE` | The supply inventory. |
+| `CONFIG_MINIMED_SMILEY` | on | `MINIMED_SAKE` | The smiley, its history and popup. |
 | `CONFIG_MINIMED_STUB_VOICE` | automatic | `MINIMED_SAKE` | Link stand-ins for voice. On when a MiniMed build removes voice. |
 
 Set extra flags on the command line of the build script:
@@ -53,7 +55,7 @@ Set extra flags on the command line of the build script:
 |---|---|---|
 | `obelix` | Pebble Time 2 | `MINIMED_SAKE`, with the other flags at their defaults |
 | `getafix` | Pebble Round 2 | `MINIMED_SAKE`, with the other flags at their defaults |
-| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off |
+| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off, `MINIMED_SMILEY` off |
 
 ## Flash and RAM cost
 
@@ -70,6 +72,7 @@ use. The heap and the task stacks are in the BSS of the task they belong to.
 | + `MINIMED_PREDICTOR` | +5.9 KiB | +3.6 KiB |
 | + `MINIMED_HYPO` | +6.8 KiB | +0.4 KiB |
 | + `MINIMED_EXPORT` | +2.1 KiB | +0.7 KiB |
+| + `MINIMED_SMILEY` | +4.2 KiB | +0.4 KiB |
 
 The rows after the first are the added cost on top of the `MINIMED_SAKE` row. The forecast and the
 hypo model cost about 12.7 KiB of flash and 4.0 KiB of RAM together.

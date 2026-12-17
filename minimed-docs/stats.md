@@ -8,6 +8,7 @@ The **Stats** view of the MiniMed app shows rolling 24-hour numbers computed on 
 
 | Row | Meaning |
 |---|---|
+| Summary | The [smiley](smiley.md) of the last 24 hours; Select opens the summary view |
 | Last server sync | State of the [history export](history-export.md) |
 | Tank left | Insulin left in the reservoir, and the estimated time to empty |
 | Sensor left | Time until the sensor expires |

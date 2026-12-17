@@ -37,6 +37,15 @@ config MINIMED_EXPORT
       the raw records to a watchface that announces CAP_HISTORY_EXPORT, which forwards them. The
       pump is the buffer, so the watch stores nothing. About 2 KB of flash and 0.7 KB of RAM.
 
+config MINIMED_SMILEY
+    bool "MiniMed smiley"
+    depends on MINIMED_SAKE
+    default y
+    help
+      A face for the last 24 hours and for each of the last seven days, from the time in range,
+      the mean and the coefficient of variation, in a summary view of the MiniMed app. A popup
+      when the last 24 hours had every reading in range. About 0.5 KB of RAM.
+
 config MINIMED_INVENTORY
     bool "MiniMed supply inventory"
     depends on MINIMED_SAKE

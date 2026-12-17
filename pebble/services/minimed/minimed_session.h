@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "minimed_days.h"
 #include "minimed_stats.h"
 #include "minimed_task.h"
 
@@ -40,3 +41,16 @@ void minimed_session_export_cursor(uint32_t server_last_seq);
 
 //! Fill `out` from the session's current state. Safe from the app task.
 void minimed_session_get_stats(MinimedStatsView *out);
+
+#ifdef CONFIG_MINIMED_SMILEY
+#define MINIMED_FACE_HISTORY_DAYS (MINIMED_DAYS_KEPT - 1)
+
+//! The faces of the days before today.
+typedef struct {
+  uint16_t today;                          //!< local days since 1970
+  uint8_t face[MINIMED_FACE_HISTORY_DAYS]; //!< oldest first; MINIMED_FACE_NONE: too little data
+} MinimedFaceHistory;
+
+//! Safe from the app task.
+void minimed_session_get_faces(MinimedFaceHistory *out);
+#endif

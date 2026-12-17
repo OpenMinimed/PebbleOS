@@ -27,6 +27,9 @@
 #include "minimed_settings.h"
 #include "minimed_glucose_format.h"
 #include "minimed_stats.h"
+#ifdef CONFIG_MINIMED_SMILEY
+#include "minimed_days_store.h"
+#endif
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
 #include "minimed_expiry_alert.h"
@@ -36,13 +39,18 @@
 #include "pebble_glucose_protocol.h"
 #include "popups/minimed_alert_popup.h"
 #include "popups/minimed_sake_ui.h"
+#ifdef CONFIG_MINIMED_SMILEY
+#include "popups/minimed_smiley_popup.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
 
+#include <pbl/kernel/mutex.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/time.h>
-#include <pbl/kernel/mutex.h>
+
+#include <pebble/services/time.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -368,6 +376,15 @@ static bool s_stats_full_read;   // the read in progress is the full-day one
 static uint32_t s_stats_oldest;  // oldest event time of the read in progress, watch clock
 static int32_t s_stats_reservoir_mu = INT32_MIN; // last read, milli-units
 static bool s_stats_reservoir_logged;
+#ifdef CONFIG_MINIMED_SMILEY
+// The readings of the last days behind the faces, and when the all-in-range popup last showed.
+// Written on the MiniMed task only; the app reads the days under s_stats_lock.
+static MinimedDays s_days;
+static uint32_t s_popup_at;
+static uint16_t s_days_saved_day;
+static uint8_t s_days_live_count;
+#define DAYS_SAVE_EVERY 6 // half an hour; after a reboot the backfill fills a gap this short
+#endif
 // Tank alerts sent for the current tank. They rearm when the estimate climbs back over 26 h, and
 // they wait for half a day of insulin in the window.
 static uint8_t s_tank_alerts;
@@ -519,9 +536,53 @@ static void prv_carb_tick(void) {
   }
 }
 
+#ifdef CONFIG_MINIMED_SMILEY
+static uint32_t prv_local_secs(uint32_t utc) {
+  return (uint32_t)time_utc_to_local((time_t)utc);
+}
+
+// After each live reading: save the days now and then, and show the popup when the last 24 hours
+// were all in range.
+static void prv_face_tick(void) {
+  const uint32_t now = (uint32_t)pbl_realtime();
+  const uint16_t today = (uint16_t)(prv_local_secs(now) / PBL_SEC_PER_DAY);
+  MinimedStatsSummary day;
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  minimed_stats_summary(&s_stats, now, &day);
+  pbl_mutex_unlock(&s_stats_lock);
+  const bool popup = minimed_face(&day, MINIMED_FACE_PERFECT_MIN_N) == MINIMED_FACE_PERFECT &&
+                     minimed_face_popup_due(s_popup_at, now);
+  if (popup) {
+    s_popup_at = now;
+    PBL_LOG_INFO("minimed: 24 h all in range");
+    minimed_smiley_popup_push();
+  }
+  if (popup || today != s_days_saved_day || ++s_days_live_count >= DAYS_SAVE_EVERY) {
+    s_days_saved_day = today;
+    s_days_live_count = 0;
+    minimed_days_store_save(&s_days, s_popup_at);
+  }
+}
+
+void minimed_session_get_faces(MinimedFaceHistory *out) {
+  out->today = (uint16_t)(prv_local_secs((uint32_t)pbl_realtime()) / PBL_SEC_PER_DAY);
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  for (int i = 0; i < MINIMED_FACE_HISTORY_DAYS; i++) {
+    out->face[i] =
+        minimed_days_face(&s_days, (uint16_t)(out->today - MINIMED_FACE_HISTORY_DAYS + i));
+  }
+  pbl_mutex_unlock(&s_stats_lock);
+}
+#endif
+
 static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_add_glucose(&s_stats, ts, mgdl);
+#ifdef CONFIG_MINIMED_SMILEY
+  const uint32_t local = prv_local_secs(ts);
+  minimed_days_add(&s_days, (uint16_t)(local / PBL_SEC_PER_DAY),
+                   (uint16_t)(local % PBL_SEC_PER_DAY / MINIMED_STATS_GLUC_SECS), mgdl);
+#endif
   pbl_mutex_unlock(&s_stats_lock);
 }
 
@@ -616,6 +677,9 @@ static void prv_parse_and_show(void) {
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       prv_stats_glucose(s_reading_ts, s_reading_mgdl);
       prv_carb_tick();
+#ifdef CONFIG_MINIMED_SMILEY
+      prv_face_tick();
+#endif
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
       prv_forward_trend(flags);
       prv_backfill_maybe_request();
@@ -643,6 +707,9 @@ static void prv_parse_and_show(void) {
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     prv_stats_glucose(s_reading_ts, mgdl);
     prv_carb_tick();
+#ifdef CONFIG_MINIMED_SMILEY
+    prv_face_tick();
+#endif
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
@@ -2700,6 +2767,9 @@ void minimed_session_init(void) {
   minimed_settings_init();
   minimed_forecast_init();
   minimed_inv_load();
+#ifdef CONFIG_MINIMED_SMILEY
+  minimed_days_store_load(&s_days, &s_popup_at);
+#endif
   MinimedStatsCarbSnap carb_snap;
   uint32_t carb_hwm;
   if (minimed_carb_store_load(&carb_snap, &carb_hwm) &&
