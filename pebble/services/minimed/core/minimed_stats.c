@@ -205,6 +205,19 @@ void minimed_stats_carb_discard(MinimedStats *st) {
   st->carb_saved_at = 0;
 }
 
+void minimed_stats_glucose_figures(MinimedStatsSummary *out, uint32_t n, uint32_t low,
+                                   uint32_t high, uint32_t sum, uint32_t sumsq) {
+  // sd / mean = sqrt(n * sumsq - sum^2) / sum
+  const uint64_t spread = (uint64_t)n * sumsq - (uint64_t)sum * sum;
+  out->glucose_n = (uint16_t)n;
+  out->glucose_cov = (uint16_t)(n * 100 / MINIMED_STATS_GLUC_SLOTS);
+  out->low_x10 = (uint16_t)((low * 1000 + n / 2) / n);
+  out->high_x10 = (uint16_t)((high * 1000 + n / 2) / n);
+  out->in_x10 = (uint16_t)(1000 - out->low_x10 - out->high_x10);
+  out->mean_mgdl = (uint16_t)((sum + n / 2) / n);
+  out->cv_x10 = (uint16_t)(sum > 0 ? (prv_isqrt(spread) * 1000 + sum / 2) / sum : 0);
+}
+
 void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out) {
   memset(out, 0, sizeof(*out));
   prv_count_rate(st, now);
@@ -237,15 +250,7 @@ void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *
     }
   }
   if (n > 0) {
-    // sd / mean = sqrt(n * sumsq - sum^2) / sum
-    const uint64_t spread = (uint64_t)n * sumsq - (uint64_t)sum * sum;
-    out->glucose_n = (uint16_t)n;
-    out->glucose_cov = (uint16_t)(n * 100 / MINIMED_STATS_GLUC_SLOTS);
-    out->low_x10 = (uint16_t)((low * 1000 + n / 2) / n);
-    out->high_x10 = (uint16_t)((high * 1000 + n / 2) / n);
-    out->in_x10 = (uint16_t)(1000 - out->low_x10 - out->high_x10);
-    out->mean_mgdl = (uint16_t)((sum + n / 2) / n);
-    out->cv_x10 = (uint16_t)(sum > 0 ? (prv_isqrt(spread) * 1000 + sum / 2) / sum : 0);
+    minimed_stats_glucose_figures(out, n, low, high, sum, sumsq);
   }
 
   const uint32_t now_ins = now / MINIMED_STATS_INS_SECS;

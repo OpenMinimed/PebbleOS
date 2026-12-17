@@ -96,6 +96,10 @@ void minimed_stats_set_basal_rate(MinimedStats *st, uint32_t ts, float u_per_h);
 //! Insulin figures are complete from `ts` on (the oldest record the log read covered).
 void minimed_stats_set_insulin_since(MinimedStats *st, uint32_t ts);
 
+//! Fill the glucose figures of `out` from the sums over `n` readings (n > 0).
+void minimed_stats_glucose_figures(MinimedStatsSummary *out, uint32_t n, uint32_t low,
+                                   uint32_t high, uint32_t sum, uint32_t sumsq);
+
 //! The window ending at `now`.
 void minimed_stats_summary(MinimedStats *st, uint32_t now, MinimedStatsSummary *out);
 
