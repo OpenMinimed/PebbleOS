@@ -20,6 +20,7 @@
 #include "minimed_session.h"
 #include "minimed_settings.h"
 #ifdef CONFIG_MINIMED_SMILEY
+#include "minimed_home_ui.h"
 #include "minimed_summary_ui.h"
 #endif
 #include "pbl/util/size.h"
@@ -907,7 +908,12 @@ static void prv_handle_init(void) {
                     .disappear = prv_root_disappear,
                     .unload = prv_root_unload,
                   });
+#ifdef CONFIG_MINIMED_SMILEY
+  // The home screen opens first, and its Down button opens this menu.
+  minimed_home_ui_push(&data->window);
+#else
   app_window_stack_push(&data->window, true /* animated */);
+#endif
 }
 
 static void prv_handle_deinit(void) {

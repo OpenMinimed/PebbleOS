@@ -2878,8 +2878,19 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   if (expiry != 0) {
     out->sensor_left_min = expiry > now ? (int32_t)((expiry - now) / 60) : 0;
   }
+#ifdef CONFIG_MINIMED_SMILEY
+  out->sensor_used_pct = MINIMED_GAUGE_UNKNOWN;
+  out->set_used_pct = MINIMED_GAUGE_UNKNOWN;
+  if (expiry != 0) {
+    const int32_t total_min = s_sensor_reminder.expiration_minutes;
+    out->sensor_used_pct = minimed_gauge_pct(total_min - out->sensor_left_min, total_min);
+  }
+#endif
   if (s_set_reminder.set_started_at != 0 && now >= s_set_reminder.set_started_at) {
     out->set_age_min = (int32_t)((now - s_set_reminder.set_started_at) / 60);
+#ifdef CONFIG_MINIMED_SMILEY
+    out->set_used_pct = minimed_gauge_pct(out->set_age_min, MINIMED_SET_LIFE_MIN);
+#endif
   }
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;

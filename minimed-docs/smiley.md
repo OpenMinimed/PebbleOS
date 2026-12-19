@@ -27,6 +27,8 @@ An empty ring means that there are too few readings.
 
 ## Where it shows
 
+- **MiniMed app, home screen:** the face of the last 24 hours, with its time in range, coefficient
+  of variation and mean. See [minimed-app.md](minimed-app.md#home-screen).
 - **MiniMed app, Stats:** the first row, **Summary**, shows the face of the last 24 hours. Select
   opens the summary view.
 - **Summary view:** the face of the last 24 hours, its time in range, coefficient of variation and
