@@ -37,16 +37,17 @@ in `TESTING.md`. Paths are relative to the repository root.
   reminders, statistics, history export, inventory, forecast, hypo model and meal detector all run
   on it.
 - **getafix (Pebble Round 2):** builds, same recipe as obelix. Not worn.
-- **asterix (Pebble 2 Duo): does not build on 4.48.** It compiles in every commit, but the kernel
-  heap is below `HEAP_FLOOR` (35 000 B) from the MiniMed app commit on: 32 896 B at the head.
-  `./minimed-build.sh -t asterix` fails the floor check. The fix is to free static RAM, not to
-  lower the floor.
+- **asterix (Pebble 2 Duo): builds on 4.48 with the console off.** The build script turns the UART
+  console off, which frees 6.9 KiB of RAM and 30.7 KiB of flash: the kernel heap is 40 064 B
+  against the `HEAP_FLOOR` of 35 000 B (33 024 B with the console on, which fails). Not yet
+  flashed or run on a watch on 4.48.
 - The history of `dev/v4.48.3` is clean: every commit builds for obelix and asterix and passes the
   host tests. `archive-v4.48-wip` holds the older, unrewritten line.
 
 ### Open work
 
-1. **asterix RAM:** free about 2.1 KB of static RAM (see "Kernel heap and incoming calls").
+1. **asterix on 4.48:** flash and run the console-off build on a watch (see "Kernel heap and
+   incoming calls"). The heap margin over the floor is 5 064 B.
 2. **Log observations not examined yet** (2026-12-15 log, build `914ce75`):
    - `Can't call app_message_outbox_begin() now` every ~5 minutes, from the watchface or the
      sender. Possibly a push that overlaps the previous one.

@@ -39,8 +39,10 @@ manifest, do not build non-release.
 
 **asterix** builds one bundle, no release band, and no voice. Stock firmware already fills about
 97 % of the 992 KB flash region, so the build turns the voice endpoint off and links the stand-ins
-in `pebble/services/minimed/stubs/`. It also turns the predictor off, for RAM. `PROGRESS.md` says
-why it does not build on 4.48 today.
+in `pebble/services/minimed/stubs/`. It also turns the predictor off, for RAM, and the UART console
+off, for RAM, flash and battery (this is not a release build, so the console would run). Logs and
+coredumps come over the phone link. Pass `-DCONFIG_CONSOLE=y` for a bench with a serial cable;
+that build fails the heap floor on 4.48. `PROGRESS.md` has the sizes.
 
 The build identity is the commit. The file name carries `git describe`, but the watch always
 reports the bare short hash (`Commit: <hash>` in the boot log, top line of the MiniMed app). Trust
