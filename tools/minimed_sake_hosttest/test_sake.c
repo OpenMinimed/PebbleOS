@@ -10,6 +10,7 @@
 #include "minimed_days.h"
 #include "minimed_expiry_alert.h"
 #include "minimed_export.h"
+#include "minimed_gauge.h"
 #include "minimed_glucose_announce.h"
 #include "minimed_glucose_format.h"
 #include "minimed_graph.h"
@@ -2584,6 +2585,62 @@ static void section_days(void) {
         minimed_face_popup_due(1000000 + MINIMED_FACE_POPUP_GAP_SECS, 1000000));
 }
 
+static void section_gauge(void) {
+  printf("-- gauge --\n");
+  check("gauge: nothing used", minimed_gauge_pct(0, 4320) == 0);
+  check("gauge: half used", minimed_gauge_pct(2160, 4320) == 50);
+  check("gauge: rounded to the percent", minimed_gauge_pct(43, 4320) == 1 &&
+                                             minimed_gauge_pct(42, 4320) == 1 &&
+                                             minimed_gauge_pct(21, 4320) == 0);
+  check("gauge: all used", minimed_gauge_pct(4320, 4320) == 100);
+  check("gauge: over the life stays at 100", minimed_gauge_pct(99999, 4320) == 100);
+  check("gauge: a negative time is nothing used", minimed_gauge_pct(-5, 4320) == 0);
+  check("gauge: no life is unknown", minimed_gauge_pct(10, 0) == MINIMED_GAUGE_UNKNOWN &&
+                                         minimed_gauge_pct(10, -1) == MINIMED_GAUGE_UNKNOWN);
+  check("gauge: a week does not overflow", minimed_gauge_pct(10079, 10080) == 100);
+
+  char left[16];
+  minimed_gauge_format_left(left, sizeof(left), 6 * 24 * 60 + 4 * 60 + 30);
+  check("gauge: days and hours left", strcmp(left, "6d 4h") == 0);
+  minimed_gauge_format_left(left, sizeof(left), 3 * 60 + 5);
+  check("gauge: hours and minutes under a day", strcmp(left, "3h 05m") == 0);
+  minimed_gauge_format_left(left, sizeof(left), 24 * 60);
+  check("gauge: exactly a day", strcmp(left, "1d 0h") == 0);
+  minimed_gauge_format_left(left, sizeof(left), -7);
+  check("gauge: nothing left is 0h 00m", strcmp(left, "0h 00m") == 0);
+
+  uint8_t c[3], p[3];
+  minimed_gauge_rgb(0, c);
+  check("gauge: starts green", c[0] == 0 && c[1] > 0 && c[2] == 0);
+  minimed_gauge_rgb(50, p);
+  check("gauge: still plain green at 50", p[0] == c[0] && p[1] == c[1] && p[2] == c[2]);
+  minimed_gauge_rgb(80, c);
+  check("gauge: yellow at 80", c[0] == 255 && c[1] == 255 && c[2] == 0);
+  minimed_gauge_rgb(100, c);
+  check("gauge: red at 100", c[0] == 255 && c[1] == 0 && c[2] == 0);
+  minimed_gauge_rgb(200, c);
+  check("gauge: over 100 is red", c[0] == 255 && c[1] == 0 && c[2] == 0);
+  // One step per percent, and never a jump: a channel moves 13 units at most.
+  bool smooth = true, moves = true;
+  uint8_t prev[3];
+  minimed_gauge_rgb(0, prev);
+  for (int pct = 1; pct <= 100; pct++) {
+    minimed_gauge_rgb((uint8_t)pct, c);
+    for (int i = 0; i < 3; i++) {
+      const int d = c[i] - prev[i];
+      if (d > 13 || d < -13) {
+        smooth = false;
+      }
+    }
+    if (pct > 50 && pct < 100 && c[0] == prev[0] && c[1] == prev[1] && c[2] == prev[2]) {
+      moves = false;
+    }
+    memcpy(prev, c, 3);
+  }
+  check("gauge: no jump between neighbouring percents", smooth);
+  check("gauge: every percent from 51 to 99 has its own colour", moves);
+}
+
 int main(void) {
   printf("=== SAKE C port host verification ===\n\n");
   section_primitives();
@@ -2610,6 +2667,7 @@ int main(void) {
   section_inventory();
   section_meal();
   section_days();
+  section_gauge();
   printf("SUMMARY: %d passed, %d failed -> %s\n", g_pass, g_fail,
          g_fail == 0 ? "ALL CHECKS PASSED" : "FAILURES PRESENT");
   return g_fail == 0 ? 0 : 1;
