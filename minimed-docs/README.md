@@ -53,7 +53,7 @@ Set extra flags on the command line of the build script:
 |---|---|---|
 | `obelix` | Pebble Time 2 | `MINIMED_SAKE`, with the other flags at their defaults |
 | `getafix` | Pebble Round 2 | `MINIMED_SAKE`, with the other flags at their defaults |
-| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off |
+| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off, `CONSOLE` off |
 
 ## Flash and RAM cost
 
@@ -81,8 +81,18 @@ hypo model cost about 12.7 KiB of flash and 4.0 KiB of RAM together.
 | Stock PebbleOS (voice on) | 983.4 KiB | 97.4 KiB |
 | `MINIMED_SAKE`, voice endpoint off | 988.1 KiB | 108.6 KiB |
 
-The flash region is 992 KiB, so 3.9 KiB remain. The forecast needs 5.9 KiB, and does not fit. The
-history export needs 2.1 KiB, and fits. The voice endpoint and its speex codec cost about 44 KiB
+The rows above are from 4.47, with the console on. On 4.48 the same configuration, measured on one
+commit:
+
+| Configuration | Flash | RAM | Kernel heap |
+|---|---|---|---|
+| `MINIMED_SAKE`, voice endpoint off, `CONSOLE` on | 933.9 KiB | 115.5 KiB | 33 024 B |
+| the same, `CONSOLE` off (the build script's default) | 903.3 KiB | 108.6 KiB | 40 064 B |
+
+The console costs 30.7 KiB of flash and 6.9 KiB of RAM, and its UART stays powered on a build that is
+not a release build. Without it, 88.7 KiB of the 992 KiB flash region are free, and the heap is above
+the 35 000 B floor. On 4.47, with the console on, 3.9 KiB of flash remained, so the forecast (5.9 KiB)
+did not fit. The history export needs 2.1 KiB, and fits. The voice endpoint and its speex codec cost about 44 KiB
 of flash. This is derived: it is the MiniMed cost on obelix minus the measured MiniMed cost on
 asterix.
 

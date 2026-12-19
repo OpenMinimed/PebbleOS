@@ -12,9 +12,10 @@ code does not fit next to the stock features, so the asterix build trades featur
 | Setting | Value | Reason |
 |---|---|---|
 | `CONFIG_SERVICE_VOICE_ENDPOINT` | `n` | Removes voice dictation and its speex codec. About 44 KiB of flash. |
-| `CONFIG_MINIMED_PREDICTOR` | `n` | The [forecast](forecast.md) needs about 5.9 KiB, and the build has 3.9 KiB left. The [hypo model](hypo-model.md) goes with it. |
+| `CONFIG_MINIMED_PREDICTOR` | `n` | The [forecast](forecast.md) needs about 5.9 KiB of flash and 3.7 KB of kernel heap, which eats most of the margin over the heap floor. The [hypo model](hypo-model.md) goes with it. |
 | `CONFIG_MINIMED_EXPORT` | `n` | The [history export](history-export.md) saves about 2.1 KiB of flash and 0.7 KiB of RAM. |
 | `CONFIG_MINIMED_INVENTORY` | `n` | The [supply inventory](inventory.md) does not fit in the flash that is left. |
+| `CONFIG_CONSOLE` | `n` | The build is not a release build, so the UART console (shell and log backend, 1 Mbaud, receiver on) would stay powered and drain the battery. Flash logs and coredumps come over the phone link, so nothing needs it. Pass `-DCONFIG_CONSOLE=y` to get it back. |
 
 `CONFIG_MINIMED_STUB_VOICE` turns on by itself when a MiniMed build removes voice. Upstream code
 calls the voice service without a check (the dictation window, the process manager, the service
@@ -30,8 +31,9 @@ or stack as a cost taken from this heap.
 
 ## Free flash
 
-With the settings above, the asterix build leaves about 3.9 KiB of the 992 KiB region free. A new
-feature must fit in that space, or make room by switching off another one.
+With the settings above, the asterix build on 4.48 uses 924 947 B of the 992 KiB region and leaves
+about 88.7 KiB free. The kernel heap is 40 064 B, which is 5 064 B above the floor. A new feature
+must fit in that space, or make room by switching off another one.
 
 ## Measured sizes
 
