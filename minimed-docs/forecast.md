@@ -5,7 +5,7 @@ which draws it on the graph.
 
 - Build flag: `CONFIG_MINIMED_PREDICTOR` (default on, off in the Pebble 2 Duo build)
 - Depends on: `CONFIG_MINIMED_SAKE`
-- Runtime switch: **Predictor** in the MiniMed app. A switched-off forecast skips the calculation.
+- Runtime switch: **Forecast** in the MiniMed app. A switched-off forecast skips the calculation.
 
 ## How it works
 
@@ -34,7 +34,7 @@ The watch scores each forecast when it comes due, 30 minutes after it was made. 
 root mean square error (RMSE) of the forecast, and the RMSE of a "carry the last value forward"
 baseline. The forecast is useful when its RMSE is lower than the baseline.
 
-The score survives reboots, in a small file on flash. The **Predictor** menu of the MiniMed app
+The score survives reboots, in a small file on flash. The **Forecast** menu of the MiniMed app
 resets it. The same menu shows the score line.
 
 ## Limits

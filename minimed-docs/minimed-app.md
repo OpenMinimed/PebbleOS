@@ -7,13 +7,19 @@ firmware whether the app is open or not. The app only shows state and changes se
 
 ## Home screen
 
-With `CONFIG_MINIMED_SMILEY` the app opens on a home screen. The Down button opens the menu below,
-and Back in the menu returns to the home screen. Back on the home screen leaves the app.
+With `CONFIG_MINIMED_SMILEY` the app has a home screen, an overview of the numbers that matter.
+How the app opens depends on how it was started:
+
+- **From Quick Launch:** the home screen opens first. The Down button opens the menu below, and
+  Back in the menu returns to the home screen. Back on the home screen leaves the app.
+- **From the launcher:** the menu opens first, with **Overview** as its first row. Overview opens
+  the home screen, and Back returns to the menu.
 
 - **Top:** the [face](smiley.md) of the last 24 hours, and beside it the time in range, the
   coefficient of variation and the mean glucose of the same 24 hours. Before there is a reading,
   it says "No data yet".
-- **Bottom:** two gauges that show how much is used up, to the percent.
+- **Bottom:** two gauges that show how much is used up, to the percent. Each row shows the name,
+  the time left in the middle and the percent.
 
 | Gauge | 100 % is | Unknown until |
 |---|---|---|
@@ -25,21 +31,25 @@ its percent, one step per percent: green up to 50 %, then through lime to yellow
 through orange to red at 100 %. The watch shows 64 colours, so the colour moves in fewer steps
 than the number does.
 
-Without `CONFIG_MINIMED_SMILEY` (the asterix build) the app opens on the menu.
+Without `CONFIG_MINIMED_SMILEY` (the asterix build) the app opens on the menu, and there is no
+Overview row.
 
 ## Menu
 
+The rows run from the most used to the rarest, with the risky one last.
+
 | Row | What it does |
 |---|---|
-| Stats | Opens the [statistics view](stats.md) |
-| Inventory | Opens the [supply inventory](inventory.md). Present only with `CONFIG_MINIMED_INVENTORY`. |
-| Mode | Switches between Normal and Dual, see [pump-link.md](pump-link.md). The subtitle shows the link state (not paired, searching, connected). |
-| Glucose unit | Toggles mmol/L and mg/dL for every glucose number the watch writes as text |
+| Overview | Opens the home screen. Only when the app was started from the launcher, and only with `CONFIG_MINIMED_SMILEY`. |
+| Details | Opens the [details view](stats.md). Its first row, **Last 7 days**, lists the seven days before today, one row each: a small [face](smiley.md), the time in range, the coefficient of variation and the mean. |
+| Supplies | Opens the [supply inventory](inventory.md). Present only with `CONFIG_MINIMED_INVENTORY`. |
 | Pump alerts | Opens the [alert switches](pump-alerts.md) |
-| Set reminder, Sensor alert, Tank alert | Switch each [reminder](reminders.md) on or off |
-| Hypo model | Opens the [hypo model](hypo-model.md) switches and the treat threshold. Present only with `CONFIG_MINIMED_HYPO`. |
+| Low prediction | Opens the [hypo model](hypo-model.md) switches and the treat threshold. Present only with `CONFIG_MINIMED_HYPO`. |
 | Meal detector | Opens the [meal detector](meal-detector.md) switches and the alert level. Present only with `CONFIG_MINIMED_MEAL`. |
-| Predictor | Opens the [forecast](forecast.md) switch and the score reset. Present only with `CONFIG_MINIMED_PREDICTOR`. |
+| Reminders | Opens the switches of the three [reminders](reminders.md): **Set**, **Sensor** and **Tank**. The subtitle lists the ones that are on. |
+| Forecast | Opens the [forecast](forecast.md) switch and the score reset. Present only with `CONFIG_MINIMED_PREDICTOR`. |
+| Glucose unit | Toggles mmol/L and mg/dL for every glucose number the watch writes as text |
+| Pump link | Switches the pump link off (`Off (phone only)`, the Normal mode) or on (the Dual mode), see [pump-link.md](pump-link.md). The subtitle shows the state: not paired, searching or connected. |
 | Log | Shows the last lines of the connection log |
 | Forget pump | Forgets the paired pump, see [pump-link.md](pump-link.md) |
 

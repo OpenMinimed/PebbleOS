@@ -6,7 +6,7 @@ an alert.
 
 - Build flag: `CONFIG_MINIMED_HYPO` (default on)
 - Depends on: `CONFIG_MINIMED_PREDICTOR`, because the model reads the forecast's 4-hour window
-- Runtime switches, in the **Hypo model** menu of the MiniMed app: the model on or off, the alert
+- Runtime switches, in the **Low prediction** menu of the MiniMed app: the model on or off, the alert
   on or off, the alert in Quiet Time on or off, and the treat score threshold
 
 ## How it works

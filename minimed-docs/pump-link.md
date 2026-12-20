@@ -11,7 +11,7 @@ snooze or confirm a pump alarm.
 
 - Build flag: `CONFIG_MINIMED_SAKE` (off by default, on in every MiniMed build)
 - Depends on: the NimBLE Bluetooth stack, two simultaneous connections
-- Runtime switch: the **Mode** row of the MiniMed app
+- Runtime switch: the **Pump link** row of the MiniMed app
 
 ## How it works
 
@@ -28,6 +28,9 @@ The pump treats the watch like the phone app it normally pairs with:
 The pump data goes to the watchface as local AppMessages. See [live-data.md](live-data.md).
 
 ### Modes
+
+The **Pump link** row of the MiniMed app switches between them: Normal is `Off (phone only)`, Dual is
+`On`.
 
 | Mode | What it does |
 |---|---|

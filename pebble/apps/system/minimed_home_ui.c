@@ -139,11 +139,13 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   prv_draw_gauge(ctx, GRect(margin, gauges_top + GAUGE_BLOCK_H, gauge_w, GAUGE_BLOCK_H), "Set",
                  w->view.set_used_pct, set_left_min);
 
-  const GPoint tip = GPoint(width / 2, height - PBL_IF_ROUND_ELSE(22, 8));
-  graphics_context_set_stroke_color(ctx, system_theme_get_fg_color());
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(tip.x - 6, tip.y - 4), tip);
-  graphics_draw_line(ctx, GPoint(tip.x + 6, tip.y - 4), tip);
+  if (w->menu) {
+    const GPoint tip = GPoint(width / 2, height - PBL_IF_ROUND_ELSE(22, 8));
+    graphics_context_set_stroke_color(ctx, system_theme_get_fg_color());
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(tip.x - 6, tip.y - 4), tip);
+    graphics_draw_line(ctx, GPoint(tip.x + 6, tip.y - 4), tip);
+  }
 }
 
 static void prv_timer_cb(void *context) {
@@ -154,7 +156,9 @@ static void prv_timer_cb(void *context) {
 
 static void prv_down(ClickRecognizerRef recognizer, void *context) {
   HomeWindow *w = context;
-  app_window_stack_push(w->menu, true /* animated */);
+  if (w->menu) {
+    app_window_stack_push(w->menu, true /* animated */);
+  }
 }
 
 static void prv_click_config(void *context) {
