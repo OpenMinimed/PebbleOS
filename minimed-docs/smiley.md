@@ -29,11 +29,11 @@ An empty ring means that there are too few readings.
 
 - **MiniMed app, home screen:** the face of the last 24 hours, with its time in range, coefficient
   of variation and mean. See [minimed-app.md](minimed-app.md#home-screen).
-- **MiniMed app, Stats:** the first row, **Summary**, shows the face of the last 24 hours. Select
-  opens the summary view.
-- **Summary view:** the face of the last 24 hours, its time in range, coefficient of variation and
-  mean, and the faces of the seven calendar days before today. The face of the last 24 hours needs
-  one hour of readings. With less than 70 % of them, the title says how much is there.
+- **MiniMed app, Details:** the first row, **Last 7 days**, opens the list of days.
+- **Last 7 days:** the seven calendar days before today, newest first. Each row has a small face,
+  the time in range, the coefficient of variation and the mean of the day. A day with no readings
+  shows dashes. The face of the last 24 hours needs one hour of readings, and it is on the home
+  screen only.
 - **Popup:** when every reading of the last 24 hours is in range, the fifth face fills the screen
   with a double vibration. Any button closes it, and it closes itself after three minutes. The next
   one can come 24 hours later at the earliest, also after a reboot. In Quiet Time it shows without

@@ -15,6 +15,7 @@
 #include "minimed_glucose_format.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
+#include "popups/minimed_smiley.h"
 #include "shell/system_theme.h"
 
 #include <stdio.h>
@@ -27,75 +28,81 @@ typedef struct {
   Layer layer;
   AppTimer *timer;
   Recognizer *swipe_recognizer;
-  MinimedStatsSummary day; //!< the last 24 hours
   MinimedFaceHistory history;
 } SummaryWindow;
 
 static void prv_refresh(SummaryWindow *w) {
-  MinimedStatsView view;
-  minimed_session_get_stats(&view);
-  w->day = view.day;
   minimed_session_get_faces(&w->history);
   layer_mark_dirty(&w->layer);
 }
 
-MinimedSmiley minimed_summary_ui_today(void) {
-  MinimedStatsView view;
-  minimed_session_get_stats(&view);
-  return (MinimedSmiley)minimed_face(&view.day, MINIMED_FACE_NOW_MIN_N);
-}
-
-static void prv_text(GContext *ctx, const char *text, const char *font_key, GRect box) {
+static void prv_text(GContext *ctx, const char *text, const char *font_key, GRect box,
+                     GTextAlignment align) {
   graphics_draw_text(ctx, text, fonts_get_system_font(font_key), box,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+                     GTextOverflowModeTrailingEllipsis, align, NULL);
 }
 
+// The columns of a row, left to right: the weekday, a small face, and three figures aligned right.
+#define COL_DAY_W 22
+#define COL_TIR_W 36
+#define COL_CV_W  34
+#define COL_AVG_W 38
+#define COL_GAP   2
+
+// The last seven days, the day before today first: a small face and the figures of each day.
 static void prv_draw(Layer *layer, GContext *ctx) {
   const SummaryWindow *w = window_get_user_data(layer_get_window(layer));
-  const MinimedStatsSummary *d = &w->day;
   const GRect bounds = layer->bounds;
   const int16_t width = bounds.size.w;
   const int16_t height = bounds.size.h;
-  const int16_t top = PBL_IF_ROUND_ELSE(8, 0);
-  const int16_t scale = height >= 228 ? 5 : 3;
-  const int16_t face_size = MINIMED_SMILEY_SIZE * scale;
+  const int days = MINIMED_FACE_HISTORY_DAYS;
+  const int16_t pad = PBL_IF_ROUND_ELSE(24, 4);
+  const int16_t header_h = 18;
+  int16_t row_h = (height - 2 * pad - header_h) / days;
+  if (row_h > 28) {
+    row_h = 28;
+  }
+  const int16_t total =
+      COL_DAY_W + MINIMED_SMILEY_SIZE + COL_TIR_W + COL_CV_W + COL_AVG_W + 4 * COL_GAP;
+  const int16_t x_day = (width - total) / 2;
+  const int16_t x_face = x_day + COL_DAY_W + COL_GAP;
+  const int16_t x_tir = x_face + MINIMED_SMILEY_SIZE + COL_GAP;
+  const int16_t x_cv = x_tir + COL_TIR_W + COL_GAP;
+  const int16_t x_avg = x_cv + COL_CV_W + COL_GAP;
+  const bool mgdl = minimed_settings_get_unit_mgdl();
 
   graphics_context_set_text_color(ctx, system_theme_get_fg_color()); // white in dark mode
-  // With gaps in the data, say how much of the window the face is from.
-  char title[32] = "Last 24 h";
-  if (d->glucose_n > 0 && d->glucose_n < MINIMED_FACE_DAY_MIN_N) {
-    snprintf(title, sizeof(title), "Last 24 h (%u%% data)", (unsigned)d->glucose_cov);
-  }
-  prv_text(ctx, title, FONT_KEY_GOTHIC_18_BOLD, GRect(0, top, width, 22));
-  minimed_smiley_draw(ctx, GPoint((width - face_size) / 2, top + 22),
-                      (MinimedSmiley)minimed_face(d, MINIMED_FACE_NOW_MIN_N), scale);
+  prv_text(ctx, "TIR", FONT_KEY_GOTHIC_14, GRect(x_tir, pad, COL_TIR_W, header_h),
+           GTextAlignmentRight);
+  prv_text(ctx, "CV", FONT_KEY_GOTHIC_14, GRect(x_cv, pad, COL_CV_W, header_h),
+           GTextAlignmentRight);
+  prv_text(ctx, "Avg", FONT_KEY_GOTHIC_14, GRect(x_avg, pad, COL_AVG_W, header_h),
+           GTextAlignmentRight);
 
-  char text[64] = "No data yet";
-  if (d->glucose_n > 0) {
-    char mean[12];
-    const bool mgdl = minimed_settings_get_unit_mgdl();
-    minimed_glucose_format(mean, sizeof(mean), d->mean_mgdl, mgdl);
-    // Rounded down: 100 % only with no reading out of range.
-    snprintf(text, sizeof(text), "TIR %u%%   CV %u%%\nAvg %s %s", (unsigned)(d->in_x10 / 10),
-             (unsigned)((d->cv_x10 + 5) / 10), mean, mgdl ? "mg/dL" : "mmol/L");
-  }
-  prv_text(ctx, text, FONT_KEY_GOTHIC_18, GRect(0, top + 20 + face_size, width, 40));
-
-  // The days before today, oldest on the left.
   static const char *const weekday[] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
-  const int days = MINIMED_FACE_HISTORY_DAYS;
-  const int16_t gap = PBL_IF_ROUND_ELSE(1, 4);
-  const int16_t fit = width / days;
-  const int16_t stride = MINIMED_SMILEY_SIZE + gap < fit ? MINIMED_SMILEY_SIZE + gap : fit;
-  const int16_t x0 = (width - (days - 1) * stride - MINIMED_SMILEY_SIZE) / 2;
-  const int16_t y = height - PBL_IF_ROUND_ELSE(60, 41);
-  for (int i = 0; i < days; i++) {
-    const int16_t x = x0 + i * stride;
-    minimed_smiley_draw(ctx, GPoint(x, y), (MinimedSmiley)w->history.face[i], 1);
+  for (int row = 0; row < days; row++) {
+    const int idx = days - 1 - row; // the newest day on top
+    const MinimedDayFigures *f = &w->history.day[idx];
+    const int16_t y = pad + header_h + row * row_h;
+    const int16_t text_y = y + (row_h - 22) / 2 - 2;
     // Day 0 was a Thursday.
-    const unsigned wday = (w->history.today - days + i + 4) % 7;
-    prv_text(ctx, weekday[wday], FONT_KEY_GOTHIC_14,
-             GRect(x - 2, y + MINIMED_SMILEY_SIZE - 1, MINIMED_SMILEY_SIZE + 4, 16));
+    const unsigned wday = (w->history.today - days + idx + 4) % 7;
+    prv_text(ctx, weekday[wday], FONT_KEY_GOTHIC_18, GRect(x_day, text_y, COL_DAY_W, 22),
+             GTextAlignmentLeft);
+    minimed_smiley_draw(ctx, GPoint(x_face, y + (row_h - MINIMED_SMILEY_SIZE) / 2),
+                        (MinimedSmiley)f->face, 1);
+    char tir[8] = "-", cv[8] = "-", avg[12] = "-";
+    if (f->n > 0) {
+      // Rounded down: 100 % only with no reading out of range.
+      snprintf(tir, sizeof(tir), "%u%%", (unsigned)(f->in_x10 / 10));
+      snprintf(cv, sizeof(cv), "%u%%", (unsigned)((f->cv_x10 + 5) / 10));
+      minimed_glucose_format(avg, sizeof(avg), f->mean_mgdl, mgdl);
+    }
+    prv_text(ctx, tir, FONT_KEY_GOTHIC_18, GRect(x_tir, text_y, COL_TIR_W, 22),
+             GTextAlignmentRight);
+    prv_text(ctx, cv, FONT_KEY_GOTHIC_18, GRect(x_cv, text_y, COL_CV_W, 22), GTextAlignmentRight);
+    prv_text(ctx, avg, FONT_KEY_GOTHIC_18, GRect(x_avg, text_y, COL_AVG_W, 22),
+             GTextAlignmentRight);
   }
 }
 

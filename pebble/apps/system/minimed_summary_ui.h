@@ -3,11 +3,6 @@
 
 #pragma once
 
-#include "popups/minimed_smiley.h"
-
-//! The summary view of the MiniMed app's Stats: the face of the last 24 hours, its numbers and the
-//! faces of the last seven days. App task only.
+//! The summary view of the MiniMed app's Stats: the last seven days, one row each with a small
+//! face, the time in range, the coefficient of variation and the mean. App task only.
 void minimed_summary_ui_push(void);
-
-//! The face of the last 24 hours, for the Stats menu row. MinimedSmileyCount: no data.
-MinimedSmiley minimed_summary_ui_today(void);

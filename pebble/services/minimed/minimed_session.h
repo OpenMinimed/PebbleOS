@@ -50,10 +50,10 @@ void minimed_session_get_stats(MinimedStatsView *out);
 #ifdef CONFIG_MINIMED_SMILEY
 #define MINIMED_FACE_HISTORY_DAYS (MINIMED_DAYS_KEPT - 1)
 
-//! The faces of the days before today.
+//! The figures of the days before today, oldest first.
 typedef struct {
-  uint16_t today;                          //!< local days since 1970
-  uint8_t face[MINIMED_FACE_HISTORY_DAYS]; //!< oldest first; MINIMED_FACE_NONE: too little data
+  uint16_t today; //!< local days since 1970
+  MinimedDayFigures day[MINIMED_FACE_HISTORY_DAYS];
 } MinimedFaceHistory;
 
 //! Safe from the app task.

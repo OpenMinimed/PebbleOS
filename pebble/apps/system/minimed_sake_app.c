@@ -6,19 +6,22 @@
 #ifdef CONFIG_MINIMED_SAKE
 
 #include "applib/app.h"
+#include "applib/app_launch_reason.h"
 #include "applib/app_timer.h"
 #include "applib/fonts/fonts.h"
 #include "applib/ui/dialogs/confirmation_dialog.h"
 #include "applib/ui/menu_layer.h"
 #include "applib/ui/recognizer/swipe.h"
 #include "applib/ui/ui.h"
-#include <pbl/kernel/malloc.h>
-#include <applib/app_malloc.h>
 #include "minimed_forecast.h"
 #include "minimed_glucose_format.h"
 #include "minimed_inventory_ui.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
+
+#include <pbl/kernel/malloc.h>
+
+#include <applib/app_malloc.h>
 #ifdef CONFIG_MINIMED_SMILEY
 #include "minimed_home_ui.h"
 #include "minimed_summary_ui.h"
@@ -107,6 +110,7 @@ typedef struct {
   Window window;
   MenuLayer menu;
   char pump_alerts_summary[32];
+  char reminders_summary[24];
   char hypo_summary[20];
 #ifdef CONFIG_MINIMED_INVENTORY
   char inventory_summary[16];
@@ -246,24 +250,24 @@ static void prv_stats_pct(char *buf, size_t size, uint8_t pct) {
 static void prv_stats_predictor(StatsWindow *w, int row, int32_t first_min) {
 #ifdef CONFIG_MINIMED_PREDICTOR
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR)) {
-    prv_stats_row(w, row, "Predictor", "Off");
+    prv_stats_row(w, row, "Forecast", "Off");
     return;
   }
   uint32_t rmse_x10, cf_x10, n;
   minimed_sake_get_pred_score(&rmse_x10, &cf_x10, &n);
   if (n == 0) {
     if (first_min > 0) {
-      prv_stats_row(w, row, "Predictor", "no score yet (first in %ld min)", (long)first_min);
+      prv_stats_row(w, row, "Forecast", "no score yet (first in %ld min)", (long)first_min);
     } else {
-      prv_stats_row(w, row, "Predictor", "no score yet");
+      prv_stats_row(w, row, "Forecast", "no score yet");
     }
   } else {
-    prv_stats_row(w, row, "Predictor", "rmse %lu.%lu cf %lu.%lu n%lu",
+    prv_stats_row(w, row, "Forecast", "rmse %lu.%lu cf %lu.%lu n%lu",
                   (unsigned long)(rmse_x10 / 10), (unsigned long)(rmse_x10 % 10),
                   (unsigned long)(cf_x10 / 10), (unsigned long)(cf_x10 % 10), (unsigned long)n);
   }
 #else
-  prv_stats_row(w, row, "Predictor", "not in this build");
+  prv_stats_row(w, row, "Forecast", "not in this build");
 #endif
 }
 
@@ -378,12 +382,7 @@ static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *inde
   const StatsWindow *w = context;
 #ifdef CONFIG_MINIMED_SMILEY
   if (index->row < STATS_SUMMARY_ROWS) {
-    menu_cell_basic_draw(ctx, cell, "Summary", "7 days", NULL);
-    const GRect cell_bounds = layer_get_bounds_by_value(cell);
-    minimed_smiley_draw(ctx,
-                        GPoint(cell_bounds.size.w - MINIMED_SMILEY_SIZE * 2 - 4,
-                               (cell_bounds.size.h - MINIMED_SMILEY_SIZE * 2) / 2),
-                        minimed_summary_ui_today(), 2);
+    menu_cell_basic_draw(ctx, cell, "Last 7 days", "TIR, CV, average", NULL);
     return;
   }
 #endif
@@ -551,7 +550,7 @@ static void prv_reset_click_config(void *context) {
 static void prv_reset_push(void) {
   ConfirmationDialog *confirmation = confirmation_dialog_create("Reset score");
   Dialog *dialog = confirmation_dialog_get_dialog(confirmation);
-  dialog_set_text(dialog, "Reset predictor score?");
+  dialog_set_text(dialog, "Reset forecast score?");
   dialog_set_icon(dialog, RESOURCE_ID_GENERIC_WARNING_LARGE);
   confirmation_dialog_set_click_config_provider(confirmation, prv_reset_click_config);
   app_confirmation_dialog_push(confirmation);
@@ -639,32 +638,51 @@ static void prv_log_select(MinimedSakeAppData *data) {
 
 static const char *prv_mode_subtitle(MinimedSakeAppData *data) {
   if (minimed_sake_get_mode() != MinimedSakeModeDual)
-    return "Normal";
+    return "Off (phone only)";
   if (!minimed_sake_pump_paired())
-    return "Dual (not paired)";
-  return minimed_sake_pump_connected() ? "Dual (connected)" : "Dual (searching)";
+    return "On, not paired";
+  return minimed_sake_pump_connected() ? "On, connected" : "On, searching";
 }
 
 static void prv_mode_select(MinimedSakeAppData *data) {
   minimed_sake_toggle_mode();
 }
 
-static const char *prv_pump_alerts_subtitle(MinimedSakeAppData *data) {
-  char *buf = data->pump_alerts_summary;
+// The titles of the switched-on items of a list, or "Off".
+static const char *prv_on_summary(char *buf, size_t size, const ToggleList *list) {
   buf[0] = '\0';
-  for (uint16_t i = 0; i < s_pump_alerts.num_items; i++) {
-    const ToggleItem *item = &s_pump_alerts.items[i];
+  for (uint16_t i = 0; i < list->num_items; i++) {
+    const ToggleItem *item = &list->items[i];
     if (prv_item_on(item)) {
       const size_t len = strlen(buf);
-      snprintf(buf + len, sizeof(data->pump_alerts_summary) - len, "%s%s", len ? ", " : "",
-               item->title);
+      snprintf(buf + len, size - len, "%s%s", len ? ", " : "", item->title);
     }
   }
   return buf[0] ? buf : "Off";
 }
 
+static const char *prv_pump_alerts_subtitle(MinimedSakeAppData *data) {
+  return prv_on_summary(data->pump_alerts_summary, sizeof(data->pump_alerts_summary),
+                        &s_pump_alerts);
+}
+
 static void prv_pump_alerts_select(MinimedSakeAppData *data) {
   prv_toggle_push(&data->toggle, &s_pump_alerts);
+}
+
+static const ToggleItem s_reminder_items[] = {
+  {"Set", true, MINIMED_FEATURE_SET_REMINDER},
+  {"Sensor", true, MINIMED_FEATURE_SENSOR_ALERT},
+  {"Tank", true, MINIMED_FEATURE_TANK_ALERT},
+};
+static const ToggleList s_reminders = {s_reminder_items, PBL_ARRAY_SIZE(s_reminder_items)};
+
+static const char *prv_reminders_subtitle(MinimedSakeAppData *data) {
+  return prv_on_summary(data->reminders_summary, sizeof(data->reminders_summary), &s_reminders);
+}
+
+static void prv_reminders_select(MinimedSakeAppData *data) {
+  prv_toggle_push(&data->toggle, &s_reminders);
 }
 
 #ifdef CONFIG_MINIMED_HYPO
@@ -693,7 +711,7 @@ static const ToggleList s_hypo = {s_hypo_items, PBL_ARRAY_SIZE(s_hypo_items)};
 // The hypo model reads the forecast's window, so it cannot run without it.
 static const char *prv_hypo_subtitle(MinimedSakeAppData *data) {
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR))
-    return "Needs predictor";
+    return "Needs forecast";
   if (!prv_item_on(&s_hypo_items[0]))
     return "Disabled";
   snprintf(data->hypo_summary, sizeof(data->hypo_summary), "Active, at %u%%",
@@ -731,7 +749,7 @@ static const ToggleList s_meal = {s_meal_items, PBL_ARRAY_SIZE(s_meal_items)};
 // The detector reads the forecast's window, so it cannot run without it.
 static const char *prv_meal_subtitle(MinimedSakeAppData *data) {
   if (!minimed_settings_feature_enabled(MINIMED_FEATURE_PREDICTOR))
-    return "Needs predictor";
+    return "Needs forecast";
   if (!prv_item_on(&s_meal_items[0]))
     return "Disabled";
   if (!prv_item_on(&s_meal_items[1]))
@@ -789,32 +807,44 @@ static void prv_stats_select(MinimedSakeAppData *data) {
   app_window_stack_push(&data->stats.window, true /* animated */);
 }
 
-static const RootItem s_root_items[] = {
-  {"Stats", 0, NULL, prv_stats_select},
-#ifdef CONFIG_MINIMED_INVENTORY
-  {"Inventory", 0, prv_inventory_subtitle, prv_inventory_select, true},
+#ifdef CONFIG_MINIMED_SMILEY
+static void prv_overview_select(MinimedSakeAppData *data) {
+  minimed_home_ui_push(NULL);
+}
 #endif
-  {"Mode", 0, prv_mode_subtitle, prv_mode_select},
-  {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
+
+// Most used first, then the alerts, then the settings, and the rare and risky rows last.
+static const RootItem s_root_items[] = {
+#ifdef CONFIG_MINIMED_SMILEY
+  // Must stay first: prv_handle_init hides it when the home screen is the first window.
+  {"Overview", 0, NULL, prv_overview_select},
+#endif
+  {"Details", 0, NULL, prv_stats_select},
+#ifdef CONFIG_MINIMED_INVENTORY
+  {"Supplies", 0, prv_inventory_subtitle, prv_inventory_select, true},
+#endif
   {"Pump alerts", 0, prv_pump_alerts_subtitle, prv_pump_alerts_select, true},
-  {"Set reminder", MINIMED_FEATURE_SET_REMINDER},
-  {"Sensor alert", MINIMED_FEATURE_SENSOR_ALERT},
-  {"Tank alert", MINIMED_FEATURE_TANK_ALERT},
 #ifdef CONFIG_MINIMED_HYPO
-  {"Hypo model", 0, prv_hypo_subtitle, prv_hypo_select, true},
+  {"Low prediction", 0, prv_hypo_subtitle, prv_hypo_select, true},
 #endif
 #ifdef CONFIG_MINIMED_MEAL
   {"Meal detector", 0, prv_meal_subtitle, prv_meal_select, true},
 #endif
+  {"Reminders", 0, prv_reminders_subtitle, prv_reminders_select, true},
 #ifdef CONFIG_MINIMED_PREDICTOR
-  {"Predictor", 0, prv_predictor_subtitle, prv_predictor_select, true},
+  {"Forecast", 0, prv_predictor_subtitle, prv_predictor_select, true},
 #endif
+  {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
+  {"Pump link", 0, prv_mode_subtitle, prv_mode_select},
   {"Log", 0, NULL, prv_log_select},
   {"Forget pump", 0, NULL, prv_forget_select},
 };
 
+//! Rows of s_root_items not shown, from the top.
+static uint16_t s_root_skip;
+
 static uint16_t prv_root_num_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return PBL_ARRAY_SIZE(s_root_items);
+  return PBL_ARRAY_SIZE(s_root_items) - s_root_skip;
 }
 
 // A chevron at the right edge of a row that opens a list of settings.
@@ -832,7 +862,7 @@ void minimed_app_draw_chevron(GContext *ctx, const Layer *cell) {
 }
 
 static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
-  const RootItem *item = &s_root_items[index->row];
+  const RootItem *item = &s_root_items[index->row + s_root_skip];
   const char *subtitle = NULL;
   if (item->feature) {
     subtitle = minimed_settings_feature_enabled(item->feature) ? "On" : "Off";
@@ -846,7 +876,7 @@ static void prv_root_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index
 }
 
 static void prv_root_select(MenuLayer *menu, MenuIndex *index, void *context) {
-  const RootItem *item = &s_root_items[index->row];
+  const RootItem *item = &s_root_items[index->row + s_root_skip];
   if (item->feature) {
     minimed_settings_set_features(minimed_settings_get_features() ^ item->feature);
   } else {
@@ -908,12 +938,18 @@ static void prv_handle_init(void) {
                     .disappear = prv_root_disappear,
                     .unload = prv_root_unload,
                   });
+  s_root_skip = 0; // a system app's statics outlive a launch
 #ifdef CONFIG_MINIMED_SMILEY
-  // The home screen opens first, and its Down button opens this menu.
-  minimed_home_ui_push(&data->window);
-#else
-  app_window_stack_push(&data->window, true /* animated */);
+  if (app_launch_reason() == APP_LAUNCH_QUICK_LAUNCH) {
+    // Quick Launch wants the overview: the home screen opens first, and its Down button opens
+    // this menu, so the menu needs no Overview row.
+    s_root_skip = 1;
+    minimed_home_ui_push(&data->window);
+    return;
+  }
+  // From the launcher the menu opens first, with the Overview as its first row.
 #endif
+  app_window_stack_push(&data->window, true /* animated */);
 }
 
 static void prv_handle_deinit(void) {

@@ -4,7 +4,7 @@ Three reminders warn before something runs out or gets old. Each has its own swi
 MiniMed app.
 
 - Build flag: none. They are part of `CONFIG_MINIMED_SAKE` (see [pump-link.md](pump-link.md))
-- Runtime switches: **Set reminder**, **Sensor alert** and **Tank alert** (all on by default)
+- Runtime switches: **Set**, **Sensor** and **Tank**, in the **Reminders** menu of the MiniMed app (all on by default)
 
 ## Infusion set reminder
 

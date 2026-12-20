@@ -26,7 +26,7 @@ pump setting.
 - Pump alerts mirrored as watch notifications, with separate switches for low and other alerts.
 - Reminders for the infusion set age, the sensor expiry and the tank, which the watch estimates
   from the insulin use.
-- A Stats view in the MiniMed app: time in range, average, coefficient of variation, basal and
+- A Details view in the MiniMed app: time in range, average, coefficient of variation, basal and
   bolus of the last 24 hours, carbohydrates (24 hours and a 7-day average), sensor and pump
   battery, sensor and set age, tank left.
 - A history export: the watch reads the pump's event log and hands the records to the watchface,

@@ -50,21 +50,20 @@ static void prv_text(GContext *ctx, const char *text, const char *font_key, GRec
 // the colour of the percent, one step per percent.
 static void prv_draw_gauge(GContext *ctx, GRect area, const char *name, uint8_t pct,
                            int32_t left_min) {
-  char label[24];
-  char left[12];
-  if (left_min == MINIMED_STATS_UNKNOWN_MIN) {
-    snprintf(label, sizeof(label), "%s", name);
-  } else {
+  char left[12] = "";
+  if (left_min != MINIMED_STATS_UNKNOWN_MIN) {
     minimed_gauge_format_left(left, sizeof(left), left_min);
-    snprintf(label, sizeof(label), "%s %s", name, left);
   }
   char value[8] = "-";
   if (pct != MINIMED_GAUGE_UNKNOWN) {
     snprintf(value, sizeof(value), "%u%%", (unsigned)pct);
   }
   graphics_context_set_text_color(ctx, system_theme_get_fg_color());
-  prv_text(ctx, label, FONT_KEY_GOTHIC_18,
+  // The name at the left, the time left in the middle, the percent at the right.
+  prv_text(ctx, name, FONT_KEY_GOTHIC_18,
            GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentLeft);
+  prv_text(ctx, left, FONT_KEY_GOTHIC_18,
+           GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentCenter);
   prv_text(ctx, value, FONT_KEY_GOTHIC_18_BOLD,
            GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentRight);
 
@@ -140,11 +139,13 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   prv_draw_gauge(ctx, GRect(margin, gauges_top + GAUGE_BLOCK_H, gauge_w, GAUGE_BLOCK_H), "Set",
                  w->view.set_used_pct, set_left_min);
 
-  const GPoint tip = GPoint(width / 2, height - PBL_IF_ROUND_ELSE(22, 8));
-  graphics_context_set_stroke_color(ctx, system_theme_get_fg_color());
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, GPoint(tip.x - 6, tip.y - 4), tip);
-  graphics_draw_line(ctx, GPoint(tip.x + 6, tip.y - 4), tip);
+  if (w->menu) {
+    const GPoint tip = GPoint(width / 2, height - PBL_IF_ROUND_ELSE(22, 8));
+    graphics_context_set_stroke_color(ctx, system_theme_get_fg_color());
+    graphics_context_set_stroke_width(ctx, 2);
+    graphics_draw_line(ctx, GPoint(tip.x - 6, tip.y - 4), tip);
+    graphics_draw_line(ctx, GPoint(tip.x + 6, tip.y - 4), tip);
+  }
 }
 
 static void prv_timer_cb(void *context) {
@@ -155,7 +156,9 @@ static void prv_timer_cb(void *context) {
 
 static void prv_down(ClickRecognizerRef recognizer, void *context) {
   HomeWindow *w = context;
-  app_window_stack_push(w->menu, true /* animated */);
+  if (w->menu) {
+    app_window_stack_push(w->menu, true /* animated */);
+  }
 }
 
 static void prv_click_config(void *context) {

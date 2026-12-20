@@ -6,7 +6,7 @@ the stock runs low.
 
 - Build flag: `CONFIG_MINIMED_INVENTORY` (default on, off in the Pebble 2 Duo build)
 - Depends on: `CONFIG_MINIMED_SAKE`
-- Menu: **Inventory** in the MiniMed app
+- Menu: **Supplies** in the MiniMed app
 
 ## What it keeps
 
@@ -40,7 +40,7 @@ the totals or the questions. Without a place that is on, the feature stays quiet
 
 ### Setting up
 
-After a pharmacy visit, open **Inventory**, open a place (the rows with an arrow), switch it on, and set the count of each
+After a pharmacy visit, open **Supplies**, open a place (the rows with an arrow), switch it on, and set the count of each
 supply. The count screen looks like the system's time pickers: the value in a large cell, the field
 in focus in the theme colour. An item with a decimal has two fields, first the whole pieces, then
 the tenths. Up and Down change the field in focus, OK moves on to the next field and accepts on the
@@ -67,7 +67,7 @@ The watch vibrates and shows a window over the watchface: `New reservoir` or `Ne
 | Row | What it does |
 |---|---|
 | A place (or `Take from Home` when one place is on) | Takes the supplies off that place. The place that fits best is selected: the last one used, if it holds everything. |
-| Not now | Closes the window. The use stays pending, and the **Inventory** menu shows `Book pending`. |
+| Not now | Closes the window. The use stays pending, and the **Supplies** menu shows `Book pending`. |
 | Skip | Drops this use and logs nothing. |
 
 The Back button acts as **Not now**. Pending uses add up: if two reservoirs pass before the wearer
