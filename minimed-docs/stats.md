@@ -19,9 +19,27 @@ The **Details** view of the MiniMed app shows rolling 24-hour numbers computed o
 | Basal 24h, Bolus 24h | Insulin of the last 24 hours |
 | Carbs last 24h | Carbohydrates the pump logged in the last 24 hours |
 | Carbs average per day | Average over up to 7 days |
+| Pump info | Opens the pump's [identity](#pump-info) |
 | Commit | The firmware build |
 
 A value prefixed with `~` is approximate, because the data does not cover the whole window.
+
+## Pump info
+
+The **Pump info** row, above the last one, opens a list of what the pump says about itself in its
+Device Information service. The watch reads it once after each boot, about 20 seconds after the
+pump link comes up, so the rows show a dash until then.
+
+| Row | Example |
+|---|---|
+| Model | MMT-1885 |
+| Serial | NG3671504H |
+| Hardware | A2.01 |
+| Firmware | 8.12.2 |
+| System ID | The eight bytes of the standard System ID, as hex |
+
+A value the pump gives empty shows as `none`. The pump's software revision is always empty on the
+780G, so it is not listed.
 
 ## How it works
 
@@ -34,7 +52,7 @@ multi-day average would restart from the single day the first backfill reads.
 
 ## Cost
 
-The statistics hold about 1.2 KiB of RAM (one `MinimedStats` structure). See the [cost table](README.md#flash-and-ram-cost) for
+The statistics hold about 1.2 KiB of RAM (one `MinimedStats` structure). The pump info adds 69 B. See the [cost table](README.md#flash-and-ram-cost) for
 the code size.
 
 ## Code

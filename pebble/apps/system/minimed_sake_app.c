@@ -102,9 +102,19 @@ typedef struct {
   Window window;
   MenuLayer menu;
   AppTimer *timer;
+  Window *pump_info_window; //!< opened by the last row
   char title[STATS_ROWS][24];
   char value[STATS_ROWS][36];
 } StatsWindow;
+
+#define PUMP_INFO_ROWS 5
+
+typedef struct {
+  Window window;
+  MenuLayer menu;
+  AppTimer *timer;
+  MinimedPumpInfo info;
+} PumpInfoWindow;
 
 typedef struct {
   Window window;
@@ -120,6 +130,7 @@ typedef struct {
   ToggleWindow toggle;
   LogWindow log;
   StatsWindow stats;
+  PumpInfoWindow pump_info;
 } MinimedSakeAppData;
 
 static bool prv_item_on(const ToggleItem *item) {
@@ -355,7 +366,18 @@ static void prv_stats_refresh(StatsWindow *w) {
 #endif
 
 static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return STATS_SUMMARY_ROWS + STATS_ROWS;
+  return STATS_SUMMARY_ROWS + STATS_ROWS + 1; // one more, for the pump info
+}
+
+// The pump info row sits above the last value row (the commit), which stays at the bottom.
+#define STATS_PUMP_INFO_ROW (STATS_ROWS - 1)
+
+// The value row of a menu row after the summary row, or -1 for the pump info row.
+static int prv_stats_value_row(int row) {
+  if (row == STATS_PUMP_INFO_ROW) {
+    return -1;
+  }
+  return row > STATS_PUMP_INFO_ROW ? row - 1 : row;
 }
 
 // The time-in-range row has three value lines, which the basic cell cannot draw: title and lines
@@ -370,7 +392,7 @@ static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *co
     return menu_cell_basic_cell_height();
   }
 #endif
-  const int row = index->row - STATS_SUMMARY_ROWS;
+  const int row = prv_stats_value_row(index->row - STATS_SUMMARY_ROWS);
   if (row == STATS_TIR_ROW && strchr(w->value[row], '\n') != NULL) {
     return fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD)) +
            STATS_TIR_LINES * fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_18)) + 8;
@@ -386,7 +408,11 @@ static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *inde
     return;
   }
 #endif
-  const int row = index->row - STATS_SUMMARY_ROWS;
+  const int row = prv_stats_value_row(index->row - STATS_SUMMARY_ROWS);
+  if (row < 0) {
+    menu_cell_basic_draw(ctx, cell, "Pump info", "Model, serial, versions", NULL);
+    return;
+  }
   if (row != STATS_TIR_ROW || strchr(w->value[row], '\n') == NULL) {
     menu_cell_basic_draw(ctx, cell, w->title[row], w->value[row], NULL);
     return;
@@ -405,11 +431,16 @@ static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *inde
 }
 
 static void prv_stats_menu_select(MenuLayer *menu, MenuIndex *index, void *context) {
+  StatsWindow *w = context;
 #ifdef CONFIG_MINIMED_SMILEY
   if (index->row < STATS_SUMMARY_ROWS) {
     minimed_summary_ui_push();
+    return;
   }
 #endif
+  if (prv_stats_value_row(index->row - STATS_SUMMARY_ROWS) < 0) {
+    app_window_stack_push(w->pump_info_window, true /* animated */);
+  }
 }
 
 static void prv_stats_timer_cb(void *context) {
@@ -433,6 +464,55 @@ static void prv_stats_load(Window *window) {
 
 static void prv_stats_unload(Window *window) {
   StatsWindow *w = window_get_user_data(window);
+  app_timer_cancel(w->timer);
+  w->timer = NULL;
+  menu_layer_deinit(&w->menu);
+}
+
+// Pump info window: what the pump says about itself
+//////////////////////////////////////////////////////////////
+
+static uint16_t prv_pump_info_num_rows(MenuLayer *menu, uint16_t section, void *context) {
+  return PUMP_INFO_ROWS;
+}
+
+static void prv_pump_info_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index,
+                                   void *context) {
+  const PumpInfoWindow *w = context;
+  static const char *const titles[PUMP_INFO_ROWS] = {
+    "Model", "Serial", "Hardware", "Firmware", "System ID"
+  };
+  const char *const values[PUMP_INFO_ROWS] = {
+    w->info.model, w->info.serial, w->info.hardware, w->info.firmware, w->info.system_id
+  };
+  const char *value = values[index->row];
+  menu_cell_basic_draw(ctx, cell, titles[index->row], value[0] ? value : "-", NULL);
+}
+
+static void prv_pump_info_refresh(PumpInfoWindow *w) {
+  minimed_session_get_pump_info(&w->info);
+  menu_layer_reload_data(&w->menu);
+}
+
+static void prv_pump_info_timer_cb(void *context) {
+  PumpInfoWindow *w = context;
+  prv_pump_info_refresh(w);
+  w->timer = app_timer_register(SAKE_APP_MENU_REFRESH_MS * 5, prv_pump_info_timer_cb, w);
+}
+
+static void prv_pump_info_load(Window *window) {
+  PumpInfoWindow *w = window_get_user_data(window);
+  prv_init_menu(&w->menu, window, w,
+                &(MenuLayerCallbacks){
+                  .get_num_rows = prv_pump_info_num_rows,
+                  .draw_row = prv_pump_info_draw_row,
+                });
+  prv_pump_info_refresh(w);
+  w->timer = app_timer_register(SAKE_APP_MENU_REFRESH_MS * 5, prv_pump_info_timer_cb, w);
+}
+
+static void prv_pump_info_unload(Window *window) {
+  PumpInfoWindow *w = window_get_user_data(window);
   app_timer_cancel(w->timer);
   w->timer = NULL;
   menu_layer_deinit(&w->menu);
@@ -927,6 +1007,9 @@ static void prv_handle_init(void) {
                   (WindowHandlers){.load = prv_log_load, .unload = prv_log_unload});
   prv_window_init(&data->stats.window, WINDOW_NAME("MiniMed Stats"), &data->stats,
                   (WindowHandlers){.load = prv_stats_load, .unload = prv_stats_unload});
+  prv_window_init(&data->pump_info.window, WINDOW_NAME("MiniMed Pump Info"), &data->pump_info,
+                  (WindowHandlers){.load = prv_pump_info_load, .unload = prv_pump_info_unload});
+  data->stats.pump_info_window = &data->pump_info.window;
   prv_window_init(&data->toggle.window, WINDOW_NAME("MiniMed Toggles"), &data->toggle,
                   (WindowHandlers){.load = prv_toggle_load, .unload = prv_toggle_unload});
   prv_window_init(&data->toggle.level.window, WINDOW_NAME("MiniMed Levels"), &data->toggle.level,
