@@ -2164,11 +2164,66 @@ static void prv_devinfo_read_next(void) {
   }
 }
 
+// Written on the MiniMed task, read by the app under s_stats_lock.
+static MinimedPumpInfo s_pump_info;
+
+static void prv_pump_info_set(MinimedChr chr, const uint8_t *data, uint16_t len) {
+  char *dst;
+  size_t size;
+  switch (chr) {
+    case MinimedChrDisModel:
+      dst = s_pump_info.model, size = sizeof(s_pump_info.model);
+      break;
+    case MinimedChrDisSerial:
+      dst = s_pump_info.serial, size = sizeof(s_pump_info.serial);
+      break;
+    case MinimedChrDisHardware:
+      dst = s_pump_info.hardware, size = sizeof(s_pump_info.hardware);
+      break;
+    case MinimedChrDisFirmware:
+      dst = s_pump_info.firmware, size = sizeof(s_pump_info.firmware);
+      break;
+    case MinimedChrDisSystemId:
+      dst = s_pump_info.system_id, size = sizeof(s_pump_info.system_id);
+      break;
+    default:
+      return;
+  }
+  const bool hex = chr == MinimedChrDisSystemId;
+  while (!hex && len > 0 && data[len - 1] == '\0') {
+    len--; // trim a trailing NUL
+  }
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  if (len == 0) {
+    strcpy(dst, "none");
+  } else if (hex) {
+    for (size_t i = 0; i < len && 2 * i + 2 < size; i++) {
+      snprintf(&dst[2 * i], 3, "%02x", data[i]);
+    }
+  } else {
+    if (len > size - 1) {
+      len = size - 1;
+    }
+    memcpy(dst, data, len);
+    dst[len] = '\0';
+  }
+  pbl_mutex_unlock(&s_stats_lock);
+}
+
+void minimed_session_get_pump_info(MinimedPumpInfo *out) {
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  *out = s_pump_info;
+  pbl_mutex_unlock(&s_stats_lock);
+}
+
 static void prv_devinfo_read_done(const MinimedEvent *e) {
   const uint8_t idx = s_devinfo_idx;
   if (idx >= DEVINFO_CHR_COUNT || e->chr != s_devinfo_chrs[idx].chr)
     return;
   s_devinfo_idx = idx + 1; // advance whatever happened: a field the pump won't give is skipped
+  if (e->status.ok || e->status.code == 0) {
+    prv_pump_info_set(e->chr, e->data, e->status.ok ? e->len : 0);
+  }
   if (!e->status.ok || e->len < 1) {
     if (e->status.code != 0) { // code 0: the pump just doesn't have it
       snprintf(s_devinfo_line, sizeof(s_devinfo_line), "%s read err=0x%04x",

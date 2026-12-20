@@ -47,6 +47,18 @@ void minimed_session_export_cursor(uint32_t server_last_seq);
 //! Fill `out` from the session's current state. Safe from the app task.
 void minimed_session_get_stats(MinimedStatsView *out);
 
+//! What the pump says about itself in its Device Information service, read once after each boot.
+//! A field is empty until read, and "none" if the pump gives it empty. App task.
+typedef struct {
+  char model[12];
+  char serial[16];
+  char hardware[12];
+  char firmware[12];
+  char system_id[17]; //!< 8 bytes as hex
+} MinimedPumpInfo;
+
+void minimed_session_get_pump_info(MinimedPumpInfo *out);
+
 #ifdef CONFIG_MINIMED_SMILEY
 #define MINIMED_FACE_HISTORY_DAYS (MINIMED_DAYS_KEPT - 1)
 
