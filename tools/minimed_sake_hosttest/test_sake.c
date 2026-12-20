@@ -7,7 +7,12 @@
 //              completes against the pump's real recorded msg1/msg3/msg5.
 #include "minimed_annunciation.h"
 #include "minimed_basal_iob.h"
+#include "minimed_days.h"
+#include "minimed_expiry_alert.h"
+#include "minimed_export.h"
+#include "minimed_gauge.h"
 #include "minimed_glucose_announce.h"
+#include "minimed_glucose_format.h"
 #include "minimed_graph.h"
 #include "minimed_history.h"
 #include "minimed_hypo.h"
@@ -19,19 +24,16 @@
 #include "minimed_predict_model.h"
 #include "minimed_sake_aes.h"
 #include "minimed_sake_crypto.h"
-#include "minimed_status.h"
-#include "minimed_set_reminder.h"
-#include "minimed_expiry_alert.h"
-#include "minimed_export.h"
 #include "minimed_sensor_reminder.h"
+#include "minimed_set_reminder.h"
+#include "minimed_stats.h"
+#include "minimed_status.h"
 #include "pebble_glucose_protocol.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "minimed_glucose_format.h"
-#include "minimed_stats.h"
 #include <time.h>
 
 static int g_pass, g_fail;
@@ -2519,6 +2521,126 @@ static void section_meal(void) {
         minimed_meal_score(&rise) > minimed_meal_score(&flat));
 }
 
+static MinimedStatsSummary face_input(uint16_t n, uint16_t in_x10, uint16_t mean, uint16_t cv_x10) {
+  MinimedStatsSummary s;
+  memset(&s, 0, sizeof(s));
+  s.glucose_n = n;
+  s.in_x10 = in_x10;
+  s.high_x10 = (uint16_t)(1000 - in_x10);
+  s.mean_mgdl = mean;
+  s.cv_x10 = cv_x10;
+  return s;
+}
+
+static void add_readings(MinimedDays *days, uint16_t day, int from, int to, int32_t mgdl) {
+  for (int slot = from; slot < to; slot++) {
+    minimed_days_add(days, day, (uint16_t)slot, mgdl);
+  }
+}
+
+static void section_days(void) {
+  MinimedStatsSummary s = face_input(288, 500, 200, 400);
+  check("face: no target met", minimed_face(&s, 1) == 0);
+  s = face_input(288, 700, 200, 400);
+  check("face: 70 % in range is one target", minimed_face(&s, 1) == 1);
+  s = face_input(288, 699, 154, 360);
+  check("face: mean and CV at their limits are two", minimed_face(&s, 1) == 2);
+  s = face_input(288, 990, 130, 250);
+  check("face: all three targets", minimed_face(&s, 1) == 3);
+  s = face_input(288, 100, 60, 200);
+  check("face: a mean under 3.9 misses the mean target", minimed_face(&s, 1) == 1);
+  s = face_input(288, 1000, 120, 200);
+  check("face: all in range is the fifth", minimed_face(&s, 1) == MINIMED_FACE_PERFECT);
+  s = face_input(MINIMED_FACE_PERFECT_MIN_N - 1, 1000, 120, 200);
+  check("face: not the fifth with too little data", minimed_face(&s, 1) == 3);
+  s = face_input(11, 1000, 120, 200);
+  check("face: none under the minimum",
+        minimed_face(&s, MINIMED_FACE_NOW_MIN_N) == MINIMED_FACE_NONE);
+
+  MinimedDays days;
+  memset(&days, 0, sizeof(days));
+  add_readings(&days, 20000, 0, 288, 120);
+  check("days: a flat day in range is perfect",
+        minimed_days_face(&days, 20000) == MINIMED_FACE_PERFECT);
+  add_readings(&days, 20000, 0, 288, 250);
+  check("days: a slot read again is not counted twice",
+        days.d[20000 % MINIMED_DAYS_KEPT].n == 288 && days.d[20000 % MINIMED_DAYS_KEPT].high == 0);
+  add_readings(&days, 20001, 0, MINIMED_FACE_DAY_MIN_N - 1, 120);
+  check("days: under 70 % of a day has no face",
+        minimed_days_face(&days, 20001) == MINIMED_FACE_NONE);
+  add_readings(&days, 20001, 200, 288, 250);
+  check("days: the gap filled, with highs", minimed_days_face(&days, 20001) < 3);
+  add_readings(&days, 20008, 0, 288, 120);
+  check("days: the ninth day takes the first one's place",
+        minimed_days_face(&days, 20000) == MINIMED_FACE_NONE &&
+            minimed_days_face(&days, 20008) == MINIMED_FACE_PERFECT);
+  check("days: a day never seen has no face", minimed_days_face(&days, 20005) == MINIMED_FACE_NONE);
+
+  check("popup: the first one is due", minimed_face_popup_due(0, 1000000));
+  check("popup: not again within 24 h",
+        !minimed_face_popup_due(1000000, 1000000 + MINIMED_FACE_POPUP_GAP_SECS - 1));
+  check("popup: due after 24 h",
+        minimed_face_popup_due(1000000, 1000000 + MINIMED_FACE_POPUP_GAP_SECS));
+  check("popup: a last time far ahead is a wrong clock",
+        minimed_face_popup_due(1000000 + MINIMED_FACE_POPUP_GAP_SECS, 1000000));
+}
+
+static void section_gauge(void) {
+  printf("-- gauge --\n");
+  check("gauge: nothing used", minimed_gauge_pct(0, 4320) == 0);
+  check("gauge: half used", minimed_gauge_pct(2160, 4320) == 50);
+  check("gauge: rounded to the percent", minimed_gauge_pct(43, 4320) == 1 &&
+                                             minimed_gauge_pct(42, 4320) == 1 &&
+                                             minimed_gauge_pct(21, 4320) == 0);
+  check("gauge: all used", minimed_gauge_pct(4320, 4320) == 100);
+  check("gauge: over the life stays at 100", minimed_gauge_pct(99999, 4320) == 100);
+  check("gauge: a negative time is nothing used", minimed_gauge_pct(-5, 4320) == 0);
+  check("gauge: no life is unknown", minimed_gauge_pct(10, 0) == MINIMED_GAUGE_UNKNOWN &&
+                                         minimed_gauge_pct(10, -1) == MINIMED_GAUGE_UNKNOWN);
+  check("gauge: a week does not overflow", minimed_gauge_pct(10079, 10080) == 100);
+
+  char left[16];
+  minimed_gauge_format_left(left, sizeof(left), 6 * 24 * 60 + 4 * 60 + 30);
+  check("gauge: days and hours left", strcmp(left, "6d 4h") == 0);
+  minimed_gauge_format_left(left, sizeof(left), 3 * 60 + 5);
+  check("gauge: hours and minutes under a day", strcmp(left, "3h 05m") == 0);
+  minimed_gauge_format_left(left, sizeof(left), 24 * 60);
+  check("gauge: exactly a day", strcmp(left, "1d 0h") == 0);
+  minimed_gauge_format_left(left, sizeof(left), -7);
+  check("gauge: nothing left is 0h 00m", strcmp(left, "0h 00m") == 0);
+
+  uint8_t c[3], p[3];
+  minimed_gauge_rgb(0, c);
+  check("gauge: starts green", c[0] == 0 && c[1] > 0 && c[2] == 0);
+  minimed_gauge_rgb(50, p);
+  check("gauge: still plain green at 50", p[0] == c[0] && p[1] == c[1] && p[2] == c[2]);
+  minimed_gauge_rgb(80, c);
+  check("gauge: yellow at 80", c[0] == 255 && c[1] == 255 && c[2] == 0);
+  minimed_gauge_rgb(100, c);
+  check("gauge: red at 100", c[0] == 255 && c[1] == 0 && c[2] == 0);
+  minimed_gauge_rgb(200, c);
+  check("gauge: over 100 is red", c[0] == 255 && c[1] == 0 && c[2] == 0);
+  // One step per percent, and never a jump: a channel moves 13 units at most.
+  bool smooth = true, moves = true;
+  uint8_t prev[3];
+  minimed_gauge_rgb(0, prev);
+  for (int pct = 1; pct <= 100; pct++) {
+    minimed_gauge_rgb((uint8_t)pct, c);
+    for (int i = 0; i < 3; i++) {
+      const int d = c[i] - prev[i];
+      if (d > 13 || d < -13) {
+        smooth = false;
+      }
+    }
+    if (pct > 50 && pct < 100 && c[0] == prev[0] && c[1] == prev[1] && c[2] == prev[2]) {
+      moves = false;
+    }
+    memcpy(prev, c, 3);
+  }
+  check("gauge: no jump between neighbouring percents", smooth);
+  check("gauge: every percent from 51 to 99 has its own colour", moves);
+}
+
 int main(void) {
   printf("=== SAKE C port host verification ===\n\n");
   section_primitives();
@@ -2544,6 +2666,8 @@ int main(void) {
   section_hypo();
   section_inventory();
   section_meal();
+  section_days();
+  section_gauge();
   printf("SUMMARY: %d passed, %d failed -> %s\n", g_pass, g_fail,
          g_fail == 0 ? "ALL CHECKS PASSED" : "FAILURES PRESENT");
   return g_fail == 0 ? 0 : 1;

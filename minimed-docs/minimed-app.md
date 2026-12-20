@@ -5,6 +5,28 @@ firmware whether the app is open or not. The app only shows state and changes se
 
 - Build flag: none. It is part of `CONFIG_MINIMED_SAKE` (see [pump-link.md](pump-link.md))
 
+## Home screen
+
+With `CONFIG_MINIMED_SMILEY` the app opens on a home screen. The Down button opens the menu below,
+and Back in the menu returns to the home screen. Back on the home screen leaves the app.
+
+- **Top:** the [face](smiley.md) of the last 24 hours, and beside it the time in range, the
+  coefficient of variation and the mean glucose of the same 24 hours. Before there is a reading,
+  it says "No data yet".
+- **Bottom:** two gauges that show how much is used up, to the percent.
+
+| Gauge | 100 % is | Unknown until |
+|---|---|---|
+| Sensor | The end of the sensor session. The pump reports the length of the session. | The pump has reported the session start |
+| Set | Three days after the infusion set was started, the day the [set reminder](reminders.md) starts | The watch has seen a reservoir change (see [reminders.md](reminders.md)) |
+
+A gauge with no value shows a dash and an empty bar. The fill of each gauge changes colour with
+its percent, one step per percent: green up to 50 %, then through lime to yellow at 80 %, and
+through orange to red at 100 %. The watch shows 64 colours, so the colour moves in fewer steps
+than the number does.
+
+Without `CONFIG_MINIMED_SMILEY` (the asterix build) the app opens on the menu.
+
 ## Menu
 
 | Row | What it does |
@@ -41,6 +63,8 @@ read with the Developer Connection. Lines that repeat on every poll never go to 
 
 | Path | Role |
 |---|---|
-| `pebble/apps/system/minimed_sake_app.c` | The app |
+| `pebble/apps/system/minimed_sake_app.c` | The app and its menu |
+| `pebble/apps/system/minimed_home_ui.c` | The home screen |
+| `pebble/services/minimed/core/minimed_gauge.c` | The percent used and the gauge colour |
 | `pebble/popups/minimed_sake_ui.c` | The log, the mode flag, the seam to the Bluetooth layer |
 | `pebble/services/minimed/minimed_settings.c` | Settings and their persistence |

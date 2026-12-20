@@ -27,6 +27,9 @@
 #include "minimed_settings.h"
 #include "minimed_glucose_format.h"
 #include "minimed_stats.h"
+#ifdef CONFIG_MINIMED_SMILEY
+#include "minimed_days_store.h"
+#endif
 #include "minimed_status.h"
 #include "minimed_sensor_reminder.h"
 #include "minimed_expiry_alert.h"
@@ -36,13 +39,18 @@
 #include "pebble_glucose_protocol.h"
 #include "popups/minimed_alert_popup.h"
 #include "popups/minimed_sake_ui.h"
+#ifdef CONFIG_MINIMED_SMILEY
+#include "popups/minimed_smiley_popup.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
 
+#include <pbl/kernel/mutex.h>
 #include <pbl/logging/logging.h>
 #include <pbl/util/time.h>
-#include <pbl/kernel/mutex.h>
+
+#include <pebble/services/time.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -191,6 +199,7 @@ static void prv_status_publish_if_done(uint8_t completed_op);
 static MinimedSetReminder s_set_reminder;
 static MinimedSensorReminder s_sensor_reminder;
 static bool s_sensor_session_current;
+static int16_t s_sensor_msg_seen = -1; // sensor message of the last status read
 static bool s_watch_status_sent;
 static char s_watch_status[20];
 static uint32_t s_watch_status_start;
@@ -368,6 +377,15 @@ static bool s_stats_full_read;   // the read in progress is the full-day one
 static uint32_t s_stats_oldest;  // oldest event time of the read in progress, watch clock
 static int32_t s_stats_reservoir_mu = INT32_MIN; // last read, milli-units
 static bool s_stats_reservoir_logged;
+#ifdef CONFIG_MINIMED_SMILEY
+// The readings of the last days behind the faces, and when the all-in-range popup last showed.
+// Written on the MiniMed task only; the app reads the days under s_stats_lock.
+static MinimedDays s_days;
+static uint32_t s_popup_at;
+static uint16_t s_days_saved_day;
+static uint8_t s_days_live_count;
+#define DAYS_SAVE_EVERY 6 // half an hour; after a reboot the backfill fills a gap this short
+#endif
 // Tank alerts sent for the current tank. They rearm when the estimate climbs back over 26 h, and
 // they wait for half a day of insulin in the window.
 static uint8_t s_tank_alerts;
@@ -519,9 +537,53 @@ static void prv_carb_tick(void) {
   }
 }
 
+#ifdef CONFIG_MINIMED_SMILEY
+static uint32_t prv_local_secs(uint32_t utc) {
+  return (uint32_t)time_utc_to_local((time_t)utc);
+}
+
+// After each live reading: save the days now and then, and show the popup when the last 24 hours
+// were all in range.
+static void prv_face_tick(void) {
+  const uint32_t now = (uint32_t)pbl_realtime();
+  const uint16_t today = (uint16_t)(prv_local_secs(now) / PBL_SEC_PER_DAY);
+  MinimedStatsSummary day;
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  minimed_stats_summary(&s_stats, now, &day);
+  pbl_mutex_unlock(&s_stats_lock);
+  const bool popup = minimed_face(&day, MINIMED_FACE_PERFECT_MIN_N) == MINIMED_FACE_PERFECT &&
+                     minimed_face_popup_due(s_popup_at, now);
+  if (popup) {
+    s_popup_at = now;
+    PBL_LOG_INFO("minimed: 24 h all in range");
+    minimed_smiley_popup_push();
+  }
+  if (popup || today != s_days_saved_day || ++s_days_live_count >= DAYS_SAVE_EVERY) {
+    s_days_saved_day = today;
+    s_days_live_count = 0;
+    minimed_days_store_save(&s_days, s_popup_at);
+  }
+}
+
+void minimed_session_get_faces(MinimedFaceHistory *out) {
+  out->today = (uint16_t)(prv_local_secs((uint32_t)pbl_realtime()) / PBL_SEC_PER_DAY);
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  for (int i = 0; i < MINIMED_FACE_HISTORY_DAYS; i++) {
+    out->face[i] =
+        minimed_days_face(&s_days, (uint16_t)(out->today - MINIMED_FACE_HISTORY_DAYS + i));
+  }
+  pbl_mutex_unlock(&s_stats_lock);
+}
+#endif
+
 static void prv_stats_glucose(uint32_t ts, int32_t mgdl) {
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   minimed_stats_add_glucose(&s_stats, ts, mgdl);
+#ifdef CONFIG_MINIMED_SMILEY
+  const uint32_t local = prv_local_secs(ts);
+  minimed_days_add(&s_days, (uint16_t)(local / PBL_SEC_PER_DAY),
+                   (uint16_t)(local % PBL_SEC_PER_DAY / MINIMED_STATS_GLUC_SECS), mgdl);
+#endif
   pbl_mutex_unlock(&s_stats_lock);
 }
 
@@ -616,6 +678,9 @@ static void prv_parse_and_show(void) {
       minimed_sake_sender_add_graph_point(s_reading_ts, s_reading_mgdl);
       prv_stats_glucose(s_reading_ts, s_reading_mgdl);
       prv_carb_tick();
+#ifdef CONFIG_MINIMED_SMILEY
+      prv_face_tick();
+#endif
       minimed_forecast_reading(s_reading_ts, s_reading_mgdl, s_last_bg_str);
       prv_forward_trend(flags);
       prv_backfill_maybe_request();
@@ -643,6 +708,9 @@ static void prv_parse_and_show(void) {
     minimed_sake_sender_add_graph_point(s_reading_ts, mgdl);
     prv_stats_glucose(s_reading_ts, mgdl);
     prv_carb_tick();
+#ifdef CONFIG_MINIMED_SMILEY
+    prv_face_tick();
+#endif
     minimed_forecast_reading(s_reading_ts, mgdl, s_last_bg_str);
     prv_forward_trend(flags);
     prv_backfill_maybe_request();
@@ -1804,6 +1872,12 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
         PBL_LOG_DBG("minimed: reservoir %ld mu flags=%02x", (long)s_idd_st.reservoir_mu,
                      s_idd_st.flags);
       }
+      // A new sensor can start without a sensor flag from the pump, but its message moves.
+      if (s_sensor_msg_seen >= 0 && s_idd_st.sensor_msg != s_sensor_msg_seen &&
+          HAVE(MinimedChrCgmSessionStart)) {
+        s_pending |= PEND_SENSOR_START;
+      }
+      s_sensor_msg_seen = s_idd_st.sensor_msg;
     }
   } else {
     prv_log_gatt_err("st read", e->status, false);
@@ -2700,6 +2774,9 @@ void minimed_session_init(void) {
   minimed_settings_init();
   minimed_forecast_init();
   minimed_inv_load();
+#ifdef CONFIG_MINIMED_SMILEY
+  minimed_days_store_load(&s_days, &s_popup_at);
+#endif
   MinimedStatsCarbSnap carb_snap;
   uint32_t carb_hwm;
   if (minimed_carb_store_load(&carb_snap, &carb_hwm) &&
@@ -2801,8 +2878,19 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   if (expiry != 0) {
     out->sensor_left_min = expiry > now ? (int32_t)((expiry - now) / 60) : 0;
   }
+#ifdef CONFIG_MINIMED_SMILEY
+  out->sensor_used_pct = MINIMED_GAUGE_UNKNOWN;
+  out->set_used_pct = MINIMED_GAUGE_UNKNOWN;
+  if (expiry != 0) {
+    const int32_t total_min = s_sensor_reminder.expiration_minutes;
+    out->sensor_used_pct = minimed_gauge_pct(total_min - out->sensor_left_min, total_min);
+  }
+#endif
   if (s_set_reminder.set_started_at != 0 && now >= s_set_reminder.set_started_at) {
     out->set_age_min = (int32_t)((now - s_set_reminder.set_started_at) / 60);
+#ifdef CONFIG_MINIMED_SMILEY
+    out->set_used_pct = minimed_gauge_pct(out->set_age_min, MINIMED_SET_LIFE_MIN);
+#endif
   }
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;

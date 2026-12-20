@@ -36,14 +36,15 @@ SAKE="-DCONFIG_MINIMED_SAKE=y"
 declare -A CONFIGS=(
   [stock]=""
   [defaults]="$SAKE"
-  [link-only]="$SAKE -DCONFIG_MINIMED_PREDICTOR=n -DCONFIG_MINIMED_EXPORT=n -DCONFIG_MINIMED_INVENTORY=n"
+  [link-only]="$SAKE -DCONFIG_MINIMED_PREDICTOR=n -DCONFIG_MINIMED_EXPORT=n -DCONFIG_MINIMED_INVENTORY=n -DCONFIG_MINIMED_SMILEY=n"
   [no-predictor]="$SAKE -DCONFIG_MINIMED_PREDICTOR=n"
   [no-hypo]="$SAKE -DCONFIG_MINIMED_HYPO=n"
   [no-export]="$SAKE -DCONFIG_MINIMED_EXPORT=n"
   [no-inventory]="$SAKE -DCONFIG_MINIMED_INVENTORY=n"
+  [no-smiley]="$SAKE -DCONFIG_MINIMED_SMILEY=n"
   [predictor-only]="$SAKE -DCONFIG_MINIMED_HYPO=n -DCONFIG_MINIMED_EXPORT=n -DCONFIG_MINIMED_INVENTORY=n"
 )
-ORDER=(stock defaults link-only no-predictor no-hypo no-export no-inventory predictor-only)
+ORDER=(stock defaults link-only no-predictor no-hypo no-export no-inventory no-smiley predictor-only)
 
 if [ $# -gt 0 ]; then
   ORDER=("$@")

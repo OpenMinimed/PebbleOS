@@ -19,6 +19,10 @@
 #include "minimed_inventory_ui.h"
 #include "minimed_session.h"
 #include "minimed_settings.h"
+#ifdef CONFIG_MINIMED_SMILEY
+#include "minimed_home_ui.h"
+#include "minimed_summary_ui.h"
+#endif
 #include "pbl/util/size.h"
 #include "popups/minimed_sake_ui.h"
 #include "process_state/app_state/app_state.h"
@@ -339,8 +343,15 @@ static void prv_stats_refresh(StatsWindow *w) {
   menu_layer_reload_data(&w->menu);
 }
 
+// With the smiley, the menu's first row opens the summary view; the value rows follow it.
+#ifdef CONFIG_MINIMED_SMILEY
+#define STATS_SUMMARY_ROWS 1
+#else
+#define STATS_SUMMARY_ROWS 0
+#endif
+
 static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return STATS_ROWS;
+  return STATS_SUMMARY_ROWS + STATS_ROWS;
 }
 
 // The time-in-range row has three value lines, which the basic cell cannot draw: title and lines
@@ -350,7 +361,13 @@ static uint16_t prv_stats_num_rows(MenuLayer *menu, uint16_t section, void *cont
 
 static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
   const StatsWindow *w = context;
-  if (index->row == STATS_TIR_ROW && strchr(w->value[index->row], '\n') != NULL) {
+#ifdef CONFIG_MINIMED_SMILEY
+  if (index->row < STATS_SUMMARY_ROWS) {
+    return menu_cell_basic_cell_height();
+  }
+#endif
+  const int row = index->row - STATS_SUMMARY_ROWS;
+  if (row == STATS_TIR_ROW && strchr(w->value[row], '\n') != NULL) {
     return fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD)) +
            STATS_TIR_LINES * fonts_get_font_height(fonts_get_system_font(FONT_KEY_GOTHIC_18)) + 8;
   }
@@ -359,8 +376,20 @@ static int16_t prv_stats_cell_height(MenuLayer *menu, MenuIndex *index, void *co
 
 static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const StatsWindow *w = context;
-  if (index->row != STATS_TIR_ROW || strchr(w->value[index->row], '\n') == NULL) {
-    menu_cell_basic_draw(ctx, cell, w->title[index->row], w->value[index->row], NULL);
+#ifdef CONFIG_MINIMED_SMILEY
+  if (index->row < STATS_SUMMARY_ROWS) {
+    menu_cell_basic_draw(ctx, cell, "Summary", "7 days", NULL);
+    const GRect cell_bounds = layer_get_bounds_by_value(cell);
+    minimed_smiley_draw(ctx,
+                        GPoint(cell_bounds.size.w - MINIMED_SMILEY_SIZE * 2 - 4,
+                               (cell_bounds.size.h - MINIMED_SMILEY_SIZE * 2) / 2),
+                        minimed_summary_ui_today(), 2);
+    return;
+  }
+#endif
+  const int row = index->row - STATS_SUMMARY_ROWS;
+  if (row != STATS_TIR_ROW || strchr(w->value[row], '\n') == NULL) {
+    menu_cell_basic_draw(ctx, cell, w->title[row], w->value[row], NULL);
     return;
   }
   const GFont title_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
@@ -369,12 +398,19 @@ static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *inde
   const int16_t inset = menu_cell_basic_horizontal_inset();
   const GRect bounds = layer_get_bounds_by_value(cell);
   const int16_t width = bounds.size.w - 2 * inset;
-  graphics_draw_text(ctx, w->title[index->row], title_font,
-                     GRect(inset, 2, width, title_h), GTextOverflowModeTrailingEllipsis,
-                     GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, w->value[index->row], line_font,
+  graphics_draw_text(ctx, w->title[row], title_font, GRect(inset, 2, width, title_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, w->value[row], line_font,
                      GRect(inset, 2 + title_h - 2, width, bounds.size.h - title_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+}
+
+static void prv_stats_menu_select(MenuLayer *menu, MenuIndex *index, void *context) {
+#ifdef CONFIG_MINIMED_SMILEY
+  if (index->row < STATS_SUMMARY_ROWS) {
+    minimed_summary_ui_push();
+  }
+#endif
 }
 
 static void prv_stats_timer_cb(void *context) {
@@ -390,6 +426,7 @@ static void prv_stats_load(Window *window) {
                   .get_num_rows = prv_stats_num_rows,
                   .get_cell_height = prv_stats_cell_height,
                   .draw_row = prv_stats_draw_row,
+                  .select_click = prv_stats_menu_select,
                 });
   prv_stats_refresh(w);
   w->timer = app_timer_register(SAKE_APP_MENU_REFRESH_MS * 5, prv_stats_timer_cb, w);
@@ -871,7 +908,12 @@ static void prv_handle_init(void) {
                     .disappear = prv_root_disappear,
                     .unload = prv_root_unload,
                   });
+#ifdef CONFIG_MINIMED_SMILEY
+  // The home screen opens first, and its Down button opens this menu.
+  minimed_home_ui_push(&data->window);
+#else
   app_window_stack_push(&data->window, true /* animated */);
+#endif
 }
 
 static void prv_handle_deinit(void) {
