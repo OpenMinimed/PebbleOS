@@ -38,6 +38,9 @@ pump setting.
   graph with the forecast, meal marks and insulin on board, and forwards the history export. The
   original watchface is [mortenfyhn/pebble-glucose-watchface](https://github.com/mortenfyhn/pebble-glucose-watchface).
 
+New here? The [quick start](minimed-docs/quick-start.md) takes a watch from the firmware flash to
+glucose on the watchface.
+
 Each feature has a page in [`minimed-docs/`](minimed-docs/README.md), with its build flag, its
 runtime switch and its flash and RAM cost:
 [pump link](minimed-docs/pump-link.md),

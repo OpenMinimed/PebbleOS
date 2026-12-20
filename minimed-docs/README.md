@@ -8,6 +8,8 @@ stay the authoritative devices. Everything here is a supplementary display.
 Each feature has its own page. A page explains how the feature works, which build flag controls it,
 which runtime switch controls it and how much flash and RAM it costs.
 
+Start with the [quick start](quick-start.md) to get a watch running.
+
 ## Features
 
 | Feature | Page | Build flag |
