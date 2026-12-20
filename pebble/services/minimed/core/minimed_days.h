@@ -52,6 +52,18 @@ typedef struct {
 //! One reading (mg/dL) in slot `slot` of local day `day`. The slot's first reading counts.
 void minimed_days_add(MinimedDays *days, uint16_t day, uint16_t slot, int32_t mgdl);
 
+//! The figures of one day, for a list of days.
+typedef struct {
+  uint8_t face;    //!< MINIMED_FACE_NONE: too few readings to judge
+  uint16_t n;      //!< readings kept; 0 for a day not kept
+  uint16_t in_x10; //!< time in range, percent x10
+  uint16_t cv_x10; //!< coefficient of variation, percent x10
+  uint16_t mean_mgdl;
+} MinimedDayFigures;
+
+//! The figures of a kept day. A day not kept has n = 0 and no face.
+void minimed_days_figures(const MinimedDays *days, uint16_t day, MinimedDayFigures *out);
+
 //! The face of a kept day; MINIMED_FACE_NONE for one not kept or with too few readings.
 uint8_t minimed_days_face(const MinimedDays *days, uint16_t day);
 

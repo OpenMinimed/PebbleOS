@@ -48,15 +48,27 @@ uint8_t minimed_face(const MinimedStatsSummary *s, uint16_t min_n) {
   return met;
 }
 
-uint8_t minimed_days_face(const MinimedDays *days, uint16_t day) {
+void minimed_days_figures(const MinimedDays *days, uint16_t day, MinimedDayFigures *out) {
+  memset(out, 0, sizeof(*out));
+  out->face = MINIMED_FACE_NONE;
   const MinimedDay *d = &days->d[day % MINIMED_DAYS_KEPT];
   if (day == 0 || d->day != day || d->n == 0) {
-    return MINIMED_FACE_NONE;
+    return;
   }
   MinimedStatsSummary s;
   memset(&s, 0, sizeof(s));
   minimed_stats_glucose_figures(&s, d->n, d->low, d->high, d->sum, d->sumsq);
-  return minimed_face(&s, MINIMED_FACE_DAY_MIN_N);
+  out->face = minimed_face(&s, MINIMED_FACE_DAY_MIN_N);
+  out->n = d->n;
+  out->in_x10 = s.in_x10;
+  out->cv_x10 = s.cv_x10;
+  out->mean_mgdl = s.mean_mgdl;
+}
+
+uint8_t minimed_days_face(const MinimedDays *days, uint16_t day) {
+  MinimedDayFigures f;
+  minimed_days_figures(days, day, &f);
+  return f.face;
 }
 
 bool minimed_face_popup_due(uint32_t last, uint32_t now) {

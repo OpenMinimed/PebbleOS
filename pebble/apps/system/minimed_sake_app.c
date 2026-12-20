@@ -379,11 +379,6 @@ static void prv_stats_draw_row(GContext *ctx, const Layer *cell, MenuIndex *inde
 #ifdef CONFIG_MINIMED_SMILEY
   if (index->row < STATS_SUMMARY_ROWS) {
     menu_cell_basic_draw(ctx, cell, "Summary", "7 days", NULL);
-    const GRect cell_bounds = layer_get_bounds_by_value(cell);
-    minimed_smiley_draw(ctx,
-                        GPoint(cell_bounds.size.w - MINIMED_SMILEY_SIZE * 2 - 4,
-                               (cell_bounds.size.h - MINIMED_SMILEY_SIZE * 2) / 2),
-                        minimed_summary_ui_today(), 2);
     return;
   }
 #endif

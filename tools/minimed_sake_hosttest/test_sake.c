@@ -2575,6 +2575,16 @@ static void section_days(void) {
         minimed_days_face(&days, 20000) == MINIMED_FACE_NONE &&
             minimed_days_face(&days, 20008) == MINIMED_FACE_PERFECT);
   check("days: a day never seen has no face", minimed_days_face(&days, 20005) == MINIMED_FACE_NONE);
+  MinimedDayFigures fig;
+  minimed_days_figures(&days, 20005, &fig);
+  check("days: figures of a day never seen are empty", fig.n == 0 && fig.face == MINIMED_FACE_NONE);
+  minimed_days_figures(&days, 20008, &fig);
+  check("days: figures of a flat day in range", fig.n == 288 && fig.in_x10 == 1000 &&
+                                                    fig.cv_x10 == 0 && fig.mean_mgdl == 120 &&
+                                                    fig.face == MINIMED_FACE_PERFECT);
+  minimed_days_figures(&days, 20001, &fig);
+  check("days: figures of a day with too few readings still count them",
+        fig.n > 0 && fig.face == minimed_days_face(&days, 20001));
 
   check("popup: the first one is due", minimed_face_popup_due(0, 1000000));
   check("popup: not again within 24 h",

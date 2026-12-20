@@ -569,8 +569,8 @@ void minimed_session_get_faces(MinimedFaceHistory *out) {
   out->today = (uint16_t)(prv_local_secs((uint32_t)pbl_realtime()) / PBL_SEC_PER_DAY);
   pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
   for (int i = 0; i < MINIMED_FACE_HISTORY_DAYS; i++) {
-    out->face[i] =
-        minimed_days_face(&s_days, (uint16_t)(out->today - MINIMED_FACE_HISTORY_DAYS + i));
+    minimed_days_figures(&s_days, (uint16_t)(out->today - MINIMED_FACE_HISTORY_DAYS + i),
+                         &out->day[i]);
   }
   pbl_mutex_unlock(&s_stats_lock);
 }
