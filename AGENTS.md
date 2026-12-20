@@ -188,13 +188,16 @@ changes with the feature commit it describes. Paths in both are relative to the 
 - `asterix` is tight. The build turns the voice endpoint off (`-DCONFIG_SERVICE_VOICE_ENDPOINT=n`)
   and links the stand-ins in `pebble/services/minimed/stubs/` (`CONFIG_MINIMED_STUB_VOICE`, on by
   itself in such a build) to fit the flash, and turns the predictor off by default for RAM (~3.7 KB).
+  It also turns the UART console off (`-DCONFIG_CONSOLE=n`): the build is not a release build, so
+  the console would otherwise stay powered and cost battery. Pass `-DCONFIG_CONSOLE=y` for a bench
+  with a serial cable.
 - **asterix RAM.** The kernel heap is the RAM left after all statics and fixed stacks, and an incoming
   call needs ~17 KB of it on top of ~15 KB idle use. The build fails when the heap is below
   `HEAP_FLOOR` (35 000 B) and prints the size every build. Treat each new static buffer, table or
   stack as coming out of that heap: prefer small types, one copy of a buffer, transient allocations,
   and say in the commit what a change costs in RAM. Do not lower the floor to get a build through.
-  **On 4.48 the heap is 32 896 B and the asterix build fails**; free about 2.1 KB. Background in
-  `.agents/PROGRESS.md` ("Kernel heap and incoming calls").
+  On 4.48 the heap is 40 064 B with the console off (the script's default) and 33 024 B with it on,
+  which fails the floor. Background in `.agents/PROGRESS.md` ("Kernel heap and incoming calls").
 - Extra Kconfig settings go on the script's command line, e.g.
   `./minimed-build.sh -t obelix -DCONFIG_MINIMED_PREDICTOR=n <desc>`. The build's `.config` is saved
   next to the `.pbz`. Every flag is listed in `minimed-docs/README.md`.

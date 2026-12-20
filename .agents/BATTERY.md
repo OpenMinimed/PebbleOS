@@ -25,6 +25,12 @@ on a 4.24-based build with a single connection. Only the last table is newer.
   rate, which does not explain a factor of 4.
 - **The SoC dependence is strong.** One pump-connected window went 0.34 %/h at 93 to 89 %, 0.57 at
   89 to 83 % and 0.64 at 82 to 76 %. Never compare windows from different SoC bands.
+- **The UART console is a suspect for the Pebble 2 Duo numbers above.** Those asterix builds were
+  not release builds, so the console (shell, UART log backend, 1 Mbaud, receiver on) ran all the
+  time. Stock is a release build and has none of it. On 2026-12-19 the wearer reported that
+  `-DCONFIG_CONSOLE=n` felt "noticeably better". That is an impression, not a measurement. The
+  obelix and getafix builds are release builds and never had the console. The build script now
+  turns it off for asterix. A controlled night against the old numbers is still open.
 
 Newest data point, and the first on the Pebble Time 2 in DUAL (build `914ce75`, 2026-12-15,
 `hb bat` lines, SoC 48.8 to 45.1 % between 02:30 and 09:30, Stand-By Mode on):
@@ -81,9 +87,10 @@ mC, charging, plugged).
 
 0. **The stock base: rejected.** See the first finding.
 1. **Something in our diff keeps the watch awake (top).** Candidates that fit an always-on cost: the
-   watch never entering stationary or low-power mode (`hb sys stat`, `lowp`), a timer of ours that
-   fires far more often than stock's, and the flash writes of our own logging (2688 pump-read lines
-   in a day is not free). The `hb task` and `hb sys` lines name the culprit.
+   UART console running on a non-release asterix build (see the findings), the watch never entering
+   stationary or low-power mode (`hb sys stat`, `lowp`), a timer of ours that fires far more often
+   than stock's, and the flash writes of our own logging (2688 pump-read lines in a day is not
+   free). The `hb task` and `hb sys` lines name the culprit.
 2. **The pump link's connection parameters** (125 ms, latency 0). Largely cleared as the main
    cost. Not worth building NOS Observation Mode for battery alone.
 3. **Pump-mode advertising during an outage.** It used to hold 100 ms forever while the pump was

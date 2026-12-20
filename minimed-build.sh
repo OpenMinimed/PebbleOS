@@ -71,9 +71,13 @@ elif [ "$profile" = getafix ]; then
   VERIFY_BAND=1
 else
   BOARD=asterix                                 # Pebble 2 Duo (nRF52840)
-  # The predictor costs ~3.7 KB of kernel heap, enough to fail HEAP_FLOOR. Pass
+  # The predictor costs ~3.7 KB of kernel heap, which eats most of the margin over HEAP_FLOOR. Pass
   # -DCONFIG_MINIMED_PREDICTOR=y to build it anyway.
   CORE_CFG="-DCONFIG_MINIMED_SAKE=y -DCONFIG_SERVICE_VOICE_ENDPOINT=n -DCONFIG_MINIMED_PREDICTOR=n -DCONFIG_MINIMED_EXPORT=n -DCONFIG_MINIMED_INVENTORY=n -DCONFIG_MINIMED_SMILEY=n"
+  # This is not a release build, so the console (shell and UART log backend, 1 Mbaud, receiver on)
+  # would stay powered and drain the battery. Logs and coredumps come over the phone link instead.
+  # Pass -DCONFIG_CONSOLE=y to get the console back.
+  CORE_CFG+=" -DCONFIG_CONSOLE=n"
   SLOTS=()                                      # one slot: no -DCONFIG_FIRMWARE_SLOT
   NEED_TAG=0
   VERIFY_BAND=0
