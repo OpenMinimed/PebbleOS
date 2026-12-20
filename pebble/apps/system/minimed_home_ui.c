@@ -50,21 +50,20 @@ static void prv_text(GContext *ctx, const char *text, const char *font_key, GRec
 // the colour of the percent, one step per percent.
 static void prv_draw_gauge(GContext *ctx, GRect area, const char *name, uint8_t pct,
                            int32_t left_min) {
-  char label[24];
-  char left[12];
-  if (left_min == MINIMED_STATS_UNKNOWN_MIN) {
-    snprintf(label, sizeof(label), "%s", name);
-  } else {
+  char left[12] = "";
+  if (left_min != MINIMED_STATS_UNKNOWN_MIN) {
     minimed_gauge_format_left(left, sizeof(left), left_min);
-    snprintf(label, sizeof(label), "%s %s", name, left);
   }
   char value[8] = "-";
   if (pct != MINIMED_GAUGE_UNKNOWN) {
     snprintf(value, sizeof(value), "%u%%", (unsigned)pct);
   }
   graphics_context_set_text_color(ctx, system_theme_get_fg_color());
-  prv_text(ctx, label, FONT_KEY_GOTHIC_18,
+  // The name at the left, the time left in the middle, the percent at the right.
+  prv_text(ctx, name, FONT_KEY_GOTHIC_18,
            GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentLeft);
+  prv_text(ctx, left, FONT_KEY_GOTHIC_18,
+           GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentCenter);
   prv_text(ctx, value, FONT_KEY_GOTHIC_18_BOLD,
            GRect(area.origin.x, area.origin.y, area.size.w, GAUGE_LABEL_H), GTextAlignmentRight);
 
