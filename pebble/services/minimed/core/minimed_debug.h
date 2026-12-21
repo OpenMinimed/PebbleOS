@@ -189,7 +189,6 @@ typedef enum {
   MinimedDbgPageTimeline,
   MinimedDbgPageSession,
   MinimedDbgPageExtra,
-  MinimedDbgPageLink,
   MinimedDbgPageCount
 } MinimedDbgPage;
 

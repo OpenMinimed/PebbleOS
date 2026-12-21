@@ -1,7 +1,7 @@
 # Sensor debug view
 
 The **Sensor debug** row of the MiniMed app shows what the pump says about its sensor, with the
-raw bytes and flags behind the one label the watchface shows. It is there to find out why the
+raw bytes and flags behind the one label the watchface shows. It shows the sensor and the transmitter only, nothing of the pump's own state. It is there to find out why the
 sensor does what it does, "Sensor updating" above all.
 
 - Build flag: `CONFIG_MINIMED_DEBUG` (default on, off in the asterix build)
@@ -20,15 +20,14 @@ ages, such as `45s`, `12m`, `1h05m` and `2d03h`.
 
 | Page | What it shows |
 |---|---|
-| State | The Sensor Message State, with its name and how long it has had that value. The Sensor Connectivity State as four letters: `O` on, `P` paired, `L` signal lost, `D` detached. Therapy, operational state, the SmartGuard state and its readiness, the temp target, the label the watchface gets, whether the pump has no glucose, and the age of the read. |
+| State | The Sensor Message State, with its name and how long it has had that value. The Sensor Connectivity State as four letters: `O` on, `P` paired, `L` signal lost, `D` detached. The calibration readiness, the label the watchface gets, whether the pump has no glucose, and the age of the read. |
 | CGM record | The newest CGM Measurement record as the pump sent it, in hex, and decoded: flags, glucose, time offset, the three status octets with bit names, the trend and the quality. How many new records, how many re-reads and how many came without a glucose value, and the run of such records now. The last real value and its age. |
 | SG history | The newest SG Measurement records of the pump's event log, with the raw SG code (`0301` starting, `0303` updating, `0308` above, `030d` below), the ISIG and the V counter. |
-| Pushes | The newest IDD Status Changed pushes, with the names of the bits: `ther`, `oper`, `annun`, `hist`, `algo`, `iob`, `cgm`, `eol`, `smsg` (sensor status message), `sconn` (sensor connectivity), `schg` (sensor changed), `warm`, `cali`, `early`. A bit without a name shows as its number. |
-| Alarms | The newest pump alerts, with the type, the name, the status and the aux data as sent. For "Sensor updating" the pump's wait estimate. |
-| Timeline | The changes in order, newest first: a new Sensor Message State or Connectivity State, the pump having no glucose or having it again, a run of records without a value starting or ending, and each alarm. |
-| Session | When the sensor started and when it ends, and the transmitter and pump batteries. |
+| Pushes | The newest IDD Status Changed pushes that concern the sensor, with the names of the bits: `cgm`, `eol`, `smsg` (sensor status message), `sconn` (sensor connectivity), `schg` (sensor changed), `warm`, `cali`, `early`. Pushes of the pump's other bits are not kept. |
+| Alarms | The newest sensor alerts (sensor, transmitter and calibration alerts, types 0x307 to 0x321 and 0x345 to 0x34c, and 0x365), with the type, the name, the status and the aux data as sent. For "Sensor updating" the pump's wait estimate. Low and high SG alerts and the pump's own are not kept. |
+| Timeline | The changes in order, newest first: a new Sensor Message State or Connectivity State, the pump having no glucose or having it again, a run of records without a value starting or ending, and each sensor alert. |
+| Session | When the sensor started and when it ends, and the transmitter battery. |
 | Extra reads | The bytes of the sensor characteristics that the normal poll does not read. See below. |
-| Link | The link and its MTU, the push mode, the number of pushes and the age of the last, the age of the last traffic, the decrypt and GATT error counters, and the kernel heap. |
 
 The last row of the list, **Write to log**, writes every page to the flash log, one line per row,
 tagged `minimed: dbg`. Read it with `tools/dump_flash_logs.py` (see `AGENTS.md`). The screen is

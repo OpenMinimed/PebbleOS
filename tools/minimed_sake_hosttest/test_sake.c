@@ -2784,7 +2784,8 @@ static void section_debug(void) {
   check("debug: state page names the message", dbg_has(lines, n, "Sensor msg", "02 updating"));
   check("debug: state page shows how long", dbg_has(lines, n, "  for", "11m"));
   check("debug: state page shows the connection bits", dbg_has(lines, n, "Connection", "OPL-"));
-  check("debug: state page shows the smartguard state", dbg_has(lines, n, "SmartGuard", "auto"));
+  check("debug: state page leaves the pump's own state out",
+        !dbg_has(lines, n, "SmartGuard", "auto") && !dbg_has(lines, n, "Therapy", "run"));
   check("debug: state page shows the label", dbg_has(lines, n, "Label", "SENSOR UPDATING"));
   check("debug: state page shows no glucose", dbg_has(lines, n, "No glucose", "yes"));
   n = minimed_debug_page_lines(&view, MinimedDbgPageTimeline, lines, MINIMED_DBG_MAX_LINES);
@@ -2852,9 +2853,10 @@ static void section_debug(void) {
   // Pushes, with the bit names.
   minimed_debug_push(d, (1ULL << 17) | (1ULL << 18) | (1ULL << 21) | (1ULL << 15), 99800);
   minimed_debug_push(d, (1ULL << 9), 99900);
+  minimed_debug_push(d, (1ULL << 22), 99950);
   n = minimed_debug_page_lines(&view, MinimedDbgPagePush, lines, MINIMED_DBG_MAX_LINES);
-  check("debug: pushes are named and newest first",
-        n == 2 && strcmp(lines[0].v, "9") == 0 && strcmp(lines[1].v, "iob cgm smsg") == 0);
+  check("debug: pushes keep the sensor bits only, newest first",
+        n == 2 && strcmp(lines[0].v, "sconn") == 0 && strcmp(lines[1].v, "cgm smsg") == 0);
 
   // Alarms: the name, the wait duration and the raw aux data.
   MinimedAnnunciation a = {
@@ -2867,11 +2869,16 @@ static void section_debug(void) {
     .aux = {5, 0}
   };
   minimed_debug_alarm(d, &a, 99700);
-  a.type = 0x999;
+  a.type = 0x310;
   a.aux_len = 0;
   minimed_debug_alarm(d, &a, 99800);
+  a.type = 0x322; // a low SG alert is not about the sensor
+  minimed_debug_alarm(d, &a, 99850);
+  a.type = 0x069; // a pump alert
+  minimed_debug_alarm(d, &a, 99860);
   n = minimed_debug_page_lines(&view, MinimedDbgPageAlarm, lines, MINIMED_DBG_MAX_LINES);
-  check("debug: an unnamed alarm shows its type", strstr(lines[0].v, "999 0x999") != NULL);
+  check("debug: only sensor alarms are kept", d->alarm_n == 2);
+  check("debug: an unnamed alarm shows its type", strstr(lines[0].v, "310 0x310") != NULL);
   check("debug: the updating alarm shows its wait", dbg_has(lines, n, "  wait", "up to 1 h"));
   check("debug: the alarm aux bytes show", dbg_has(lines, n, "  status", "aux 0500"));
 
@@ -2890,7 +2897,7 @@ static void section_debug(void) {
         (minimed_debug_raw(d, MinimedDbgRawMeasExt, rec, 40, false, 0, 99900),
          d->raw[MinimedDbgRawMeasExt].len == MINIMED_DBG_RAW_MAX));
 
-  // Session and link pages.
+  // The session page.
   view.now = 1000000;
   view.sensor_start = view.now - 2 * 86400 - 3 * 3600;
   view.sensor_end = view.now + 4 * 86400 + 2 * 3600;
@@ -2899,20 +2906,13 @@ static void section_debug(void) {
   n = minimed_debug_page_lines(&view, MinimedDbgPageSession, lines, MINIMED_DBG_MAX_LINES);
   check("debug: session start and end",
         dbg_has(lines, n, "Started", "2d03h ago") && dbg_has(lines, n, "Ends", "in 4d02h"));
-  check("debug: batteries",
-        dbg_has(lines, n, "Transmitter", "76 %") && dbg_has(lines, n, "Pump battery", "-"));
-  view.link_alive = true;
-  view.mtu = 247;
-  view.heap_free = 40000;
-  n = minimed_debug_page_lines(&view, MinimedDbgPageLink, lines, MINIMED_DBG_MAX_LINES);
-  check("debug: link page", dbg_has(lines, n, "Link", "up, mtu 247") &&
-                                dbg_has(lines, n, "Pushes", "2") &&
-                                dbg_has(lines, n, "Heap free", "40000 B"));
+  check("debug: transmitter battery, none of the pump's",
+        dbg_has(lines, n, "Transmitter", "76 %") && !dbg_has(lines, n, "Pump battery", "-"));
 
   // Every page fits in the line budget with every ring full.
   for (int i = 0; i < 40; i++) {
-    minimed_debug_push(d, 1ULL << 17, 99000 + (uint32_t)i);
-    a.type = (uint16_t)(0x321 + (i & 1));
+    minimed_debug_push(d, 1ULL << 18, 99000 + (uint32_t)i);
+    a.type = (uint16_t)((i & 1) ? 0x321 : 0x31e);
     a.aux_len = 8;
     minimed_debug_alarm(d, &a, 99000 + (uint32_t)i);
     st.sensor_msg = (uint8_t)(i & 7);

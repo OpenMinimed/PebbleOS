@@ -124,7 +124,16 @@ void minimed_debug_cgm(MinimedDebug *d, const uint8_t *rec, uint16_t len, uint32
     d->marker_run++;
 }
 
+// The IDD Status Changed bits that concern the sensor: cgm, eol, sensor message, sensor
+// connectivity, sensor changed, warm-up, calibration, early calibration. The rest is the pump's.
+#define SENSOR_PUSH_MASK                                                                     \
+  ((1ULL << 18) | (1ULL << 19) | (1ULL << 21) | (1ULL << 22) | (1ULL << 25) | (1ULL << 30) | \
+   (1ULL << 32) | (1ULL << 33))
+
 void minimed_debug_push(MinimedDebug *d, uint64_t flags, uint32_t now) {
+  flags &= SENSOR_PUSH_MASK;
+  if (flags == 0)
+    return;
   d->push[d->push_head].when = now;
   d->push[d->push_head].flags = flags;
   d->push_head = (uint8_t)((d->push_head + 1) % MINIMED_DBG_PUSH_N);
@@ -148,7 +157,15 @@ void minimed_debug_sg(MinimedDebug *d, const MinimedHistSg *sg, uint32_t now) {
     d->sg_n++;
 }
 
+// An alert about the sensor, the transmitter or a calibration; the SG level alerts and the
+// pump's own are left out.
+static bool prv_sensor_alarm(uint16_t type) {
+  return (type >= 0x307 && type <= 0x321) || (type >= 0x345 && type <= 0x34c) || type == 0x365;
+}
+
 void minimed_debug_alarm(MinimedDebug *d, const MinimedAnnunciation *a, uint32_t now) {
+  if (!prv_sensor_alarm(a->type))
+    return;
   MinimedDbgAlarm *e = &d->alarm[d->alarm_head];
   e->when = now;
   e->type = a->type;
@@ -188,47 +205,6 @@ const char *minimed_debug_msg_name(uint8_t msg) {
     "SG high",   "GST battery", "connected", "wait warm-up", "no sensor",
   };
   return msg < sizeof(names) / sizeof(names[0]) ? names[msg] : "?";
-}
-
-static const char *prv_therapy_name(uint8_t v) {
-  switch (v) {
-    case MINIMED_THERAPY_STOP:
-      return "stop";
-    case MINIMED_THERAPY_PAUSE:
-      return "pause";
-    case MINIMED_THERAPY_RUN:
-      return "run";
-    default:
-      return "?";
-  }
-}
-
-static const char *prv_operational_name(uint8_t v) {
-  switch (v) {
-    case MINIMED_OP_PREPARING:
-      return "preparing";
-    case MINIMED_OP_PRIMING:
-      return "priming";
-    case MINIMED_OP_WAITING:
-      return "waiting";
-    case MINIMED_OP_READY:
-      return "ready";
-    default:
-      return "?";
-  }
-}
-
-static const char *prv_shield_name(uint8_t v) {
-  switch (v) {
-    case MINIMED_SHIELD_OPEN_LOOP:
-      return "open loop";
-    case MINIMED_SHIELD_AUTO_BASAL:
-      return "auto basal";
-    case MINIMED_SHIELD_SAFE_BASAL:
-      return "safe basal";
-    default:
-      return "?";
-  }
 }
 
 static const char *prv_readiness_name(uint8_t v) {
@@ -461,14 +437,9 @@ static void prv_page_state(const MinimedDbgView *v, Lines *l) {
     prv_conn_text(conn, d->conn);
     prv_age(since, sizeof(since), v->now, d->conn_since);
     ROW(l, "Connection", "%s (%02x) %s", conn, d->conn, since);
-    ROW(l, "Therapy", "%02x %s", d->therapy, prv_therapy_name(d->therapy));
-    ROW(l, "Operational", "%02x %s", d->operational, prv_operational_name(d->operational));
-    ROW(l, "IDD flags", "%02x", d->flags);
   }
   if (d->have_tas) {
-    ROW(l, "SmartGuard", "%02x %s", d->shield, prv_shield_name(d->shield));
     ROW(l, "Readiness", "%02x %s", d->readiness, prv_readiness_name(d->readiness));
-    ROW(l, "Temp target", "%u min", (unsigned)d->temp_target_min);
   }
   ROW(l, "Label", "%s", v->label[0] ? v->label : "(normal)");
   ROW(l, "No glucose", "%s", d->bg_invalid ? "yes" : "no");
@@ -684,10 +655,6 @@ static void prv_page_session(const MinimedDbgView *v, Lines *l) {
     ROW(l, "Transmitter", "%u %%", (unsigned)v->gst_batt_pct);
   else
     ROW(l, "Transmitter", "-");
-  if (v->pump_batt_pct != MINIMED_DBG_UNKNOWN)
-    ROW(l, "Pump battery", "%u %%", (unsigned)v->pump_batt_pct);
-  else
-    ROW(l, "Pump battery", "-");
 }
 
 static const char *const s_raw_names[MinimedDbgRawCount] = {
@@ -738,30 +705,10 @@ static void prv_page_extra(const MinimedDbgView *v, Lines *l) {
   }
 }
 
-static void prv_page_link(const MinimedDbgView *v, Lines *l) {
-  const MinimedDebug *d = &v->d;
-  char age[12];
-  ROW(l, "Link", "%s, mtu %u", v->link_alive ? "up" : "GONE", (unsigned)v->mtu);
-  ROW(l, "Push mode", "%s", v->push_mode ? "yes" : "no");
-  ROW(l, "Pushes", "%u", (unsigned)d->n_push);
-  if (d->push_n > 0) {
-    const MinimedDbgPush *e =
-        &d->push[(d->push_head + MINIMED_DBG_PUSH_N - 1) % MINIMED_DBG_PUSH_N];
-    prv_age(age, sizeof(age), v->now, e->when);
-    ROW(l, "Last push", "%s ago", age);
-  }
-  prv_age(age, sizeof(age), v->now, v->last_traffic);
-  ROW(l, "Last traffic", "%s ago", age);
-  ROW(l, "Decrypt fail", "%u", (unsigned)d->n_decrypt_fail);
-  ROW(l, "GATT errors", "%u", (unsigned)d->n_gatt_err);
-  ROW(l, "Heap free", "%lu B", (unsigned long)v->heap_free);
-  ROW(l, "Heap block", "%lu B", (unsigned long)v->heap_max_free);
-}
-
 const char *minimed_debug_page_name(MinimedDbgPage page) {
-  static const char *const names[MinimedDbgPageCount] = {"State",   "CGM record",  "SG history",
-                                                         "Pushes",  "Alarms",      "Timeline",
-                                                         "Session", "Extra reads", "Link"};
+  static const char *const names[MinimedDbgPageCount] = {
+    "State", "CGM record", "SG history", "Pushes", "Alarms", "Timeline", "Session", "Extra reads"
+  };
   return (unsigned)page < MinimedDbgPageCount ? names[page] : "?";
 }
 
@@ -792,9 +739,6 @@ int minimed_debug_page_lines(const MinimedDbgView *view, MinimedDbgPage page, Mi
       break;
     case MinimedDbgPageExtra:
       prv_page_extra(view, &l);
-      break;
-    case MinimedDbgPageLink:
-      prv_page_link(view, &l);
       break;
     default:
       break;
