@@ -37,7 +37,7 @@ For the build, flash and test procedure, see `AGENTS.md` and the fork notes in `
 | Flag | Default | Depends on | What it does |
 |---|---|---|---|
 | `CONFIG_MINIMED_SAKE` | off | | The whole MiniMed fork. Without it the build is stock PebbleOS. |
-| `CONFIG_MINIMED_AUTO_DUAL_SECS` | 300 | `MINIMED_SAKE` | Seconds after boot until the watch enters Dual mode. 0 keeps Normal. |
+| `CONFIG_MINIMED_AUTO_DUAL_SECS` | 60 | `MINIMED_SAKE` | Seconds after boot until the watch enters Dual mode. 0 keeps Normal. |
 | `CONFIG_MINIMED_PREDICTOR` | on | `MINIMED_SAKE` | The 30-minute forecast. |
 | `CONFIG_MINIMED_HYPO` | on | `MINIMED_PREDICTOR` | The hypo model. |
 | `CONFIG_MINIMED_MEAL` | on | `MINIMED_PREDICTOR` | The meal detector. Its alert is off until switched on in the app. |

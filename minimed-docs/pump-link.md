@@ -37,11 +37,11 @@ The **Pump link** row of the MiniMed app switches between them: Normal is `Off (
 | Normal | The watch behaves like a normal Pebble. It advertises as a Pebble and connects to the phone only. This is the mode at every boot. |
 | Dual | The watch holds the phone link and the pump link at the same time. The pump link is hidden from the rest of the firmware, which sees one connection. |
 
-The watch starts in Normal. `CONFIG_MINIMED_AUTO_DUAL_SECS` (default 300) sets how many seconds
+The watch starts in Normal. `CONFIG_MINIMED_AUTO_DUAL_SECS` (default 60) sets how many seconds
 after boot the watch enters Dual by itself, unless the mode was changed by hand. A value of 0 keeps
 Normal until the mode is changed by hand.
 
-The delay is a safety net. If a Dual mode build misbehaves, the first minutes after boot leave
+The delay is a safety net. If a Dual mode build misbehaves, the first minute after boot leaves
 time to sideload a different firmware over the phone link. Switching back to Normal restarts the
 Bluetooth stack, which returns the watch to a clean phone-only state.
 
