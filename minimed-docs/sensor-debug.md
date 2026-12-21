@@ -45,10 +45,11 @@ RAM, so a reboot clears it.
 The watch keeps the newest 48 samples (four hours), the live ones and what the backfill reads, so
 the page works a minute after a boot. It answers three questions.
 
-- **Is the sensor noisy?** The noise is the typical step between two samples five minutes apart,
-  as a share of the typical raw current, over the newest two hours. In the 12 sensors of one
-  pump's event log, 1 % to 2.5 % was normal and failing sensors showed 3 % to 4 % on their last
-  day. The page says `low` below 2.5 %, `medium` up to 4 % and `high` above.
+- **Is the sensor noisy?** The noise is how far a sample sits from the middle of its two
+  neighbours (a steady rise or fall of the glucose adds none), typical over the newest two hours,
+  as a share of the typical raw current. In 771 two-hour windows of one pump's event log the median
+  was 0.5 %, and 1.2 % and 2.0 % were the 95th and 99th percentile. The page says `low` below
+  1.2 %, `medium` up to 2.0 % and `high` above.
 - **Has it aged?** The V counter moves further from zero over a sensor's life, by about 3 a day
   (from about -46 at the start to about -60 or -80 after a week in that log). The page shows the
   value next to the typical one for the sensor's age, and the verdict says `V high` when it is 20

@@ -607,11 +607,12 @@ static int32_t prv_median(int32_t *a, int n) {
 #define VCOUNTER_START   46
 #define VCOUNTER_PER_DAY 3
 
-// The noise of the current is the typical step between two samples five minutes apart, as a share
-// of the typical current, in tenths of a percent. 1 % to 2.5 % was normal in that log; failing
-// sensors showed 3 % to 4 % on their last day.
-#define NOISE_MEDIUM_X10  25
-#define NOISE_HIGH_X10    40
+// The noise of the current is how far a sample sits from the middle of its two neighbours (so a
+// steady rise or fall of the glucose adds none), typical over the window, as a share of the typical
+// current, in tenths of a percent. In 771 two-hour windows of that log the median was 0.5 %, and
+// 1.2 % and 2.0 % were its 95th and 99th percentile.
+#define NOISE_MEDIUM_X10  12
+#define NOISE_HIGH_X10    20
 #define COLLAPSE_PCT      60
 #define VCOUNTER_HIGH     20
 
@@ -661,14 +662,15 @@ static void prv_page_health(const MinimedDbgView *v, Lines *l) {
   int ns = 0, ni = 0;
   for (int k = nr > 24 ? nr - 24 : 0; k < nr; k++) {
     isigs[ni++] = d->sg[idx[k]].isig;
-    if (k > 0) {
-      const MinimedDbgSg *a = &d->sg[idx[k - 1]], *b = &d->sg[idx[k]];
-      if (b->when - a->when <= 330) {
-        steps[ns++] = b->isig > a->isig ? b->isig - a->isig : a->isig - b->isig;
+    if (k > 0 && k + 1 < nr) {
+      const MinimedDbgSg *a = &d->sg[idx[k - 1]], *b = &d->sg[idx[k]], *c = &d->sg[idx[k + 1]];
+      if (c->when - a->when <= 630) {
+        const int32_t dev = 2 * (int32_t)b->isig - (int32_t)a->isig - (int32_t)c->isig;
+        steps[ns++] = (dev < 0 ? -dev : dev) / 2;
       }
     }
   }
-  if (ns >= 6) {
+  if (ns >= 8) {
     const int32_t step = prv_median(steps, ns), level = prv_median(isigs, ni);
     const int32_t x10 = level > 0 ? step * 1000 / level : 0;
     const char *word =
