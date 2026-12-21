@@ -1347,6 +1347,11 @@ static void prv_annunc_record_done(void) {
   PBL_LOG_INFO("minimed: annunc type=0x%03x id=%u status=0x%02x sil=%d seq=%lu base=%d",
                (unsigned)a.type, (unsigned)a.id, (unsigned)a.status, (int)a.silenced,
                (unsigned long)a.seq, (int)s_annunc_baseline);
+  if (a.aux_len > 0) {
+    // The type's own data (Wait Duration of "Sensor updating", an SG, a time, ...), as sent.
+    PBL_LOG_INFO("minimed: annunc aux %u:%02x%02x%02x%02x", (unsigned)a.aux_len, (unsigned)a.aux[0],
+                 (unsigned)a.aux[1], (unsigned)a.aux[2], (unsigned)a.aux[3]);
+  }
   if (s_annunc_baseline)
     return;
   if (a.silenced)
@@ -1370,8 +1375,12 @@ static void prv_annunc_record_done(void) {
   // before this one on the same push, so on a fresh alert it is usually seconds old. Every other
   // alert just shows its name; the BG isn't relevant to e.g. a reservoir or battery alert.
   char body[52];
+  const char *wait =
+      (a.type == 0x321 && a.aux_len > 0) ? minimed_annunciation_wait_text(a.aux[0]) : NULL;
   if (s_last_bg_str[0] != '\0' && minimed_annunciation_shows_bg(a.type)) {
     snprintf(body, sizeof(body), "%s (%s)", name, s_last_bg_str);
+  } else if (wait != NULL) {
+    snprintf(body, sizeof(body), "%s, %s", name, wait); // the pump's own estimate
   } else {
     snprintf(body, sizeof(body), "%s", name);
   }

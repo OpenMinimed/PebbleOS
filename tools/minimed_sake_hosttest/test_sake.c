@@ -1477,6 +1477,26 @@ static void section_annunciation(void) {
                                                                    &a) == MinimedAnnuncRecordYes &&
                                      a.type == 0x054 && a.status == 0x0f && a.silenced);
 
+  // "Sensor updating" (0x321) with AuxInfo 1 to 3: timestamp, then the Wait Duration (5 = 1 h).
+  const uint8_t updating[] = {0x10, 0xf0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x09,
+                              0x00, 0x21, 0xf3, 0x33, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00};
+  check("aux data kept", minimed_annunciation_parse_record(updating, sizeof(updating), &a) ==
+                                 MinimedAnnuncRecordYes &&
+                             a.type == 0x321 && a.aux_len == 2 && a.aux[0] == 5 && a.aux[1] == 0);
+  check("0x321 named updating", strcmp(minimed_annunciation_name(0x321), "Sensor updating") == 0);
+  check("wait duration 5 reads up to 1 h",
+        strcmp(minimed_annunciation_wait_text(a.aux[0]), "up to 1 h") == 0);
+  check("unknown wait duration has no text", minimed_annunciation_wait_text(99) == NULL);
+  // Flags say AuxInfo 3 is there but the record stops early: only what arrived is kept.
+  check("short aux is cut",
+        minimed_annunciation_parse_record(updating, 19, &a) == MinimedAnnuncRecordYes &&
+            a.aux_len == 1);
+  // Timestamp only: no type data.
+  check(
+      "no aux behind the timestamp",
+      minimed_annunciation_parse_record(silenced, sizeof(silenced), &a) == MinimedAnnuncRecordYes &&
+          a.aux_len == 0);
+
   // Minimum-length consolidated: complete through the status byte (14 bytes), timestamp absent.
   const uint8_t min_len[] = {0x10, 0xf0, 0x05, 0x00, 0x00, 0x00, 0x00,
                              0x00, 0x03, 0x01, 0x00, 0x54, 0xf0, 0x33};
