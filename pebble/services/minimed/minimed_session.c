@@ -2963,3 +2963,7 @@ void minimed_session_get_stats(MinimedStatsView *out) {
     out->tank_min = tank_min;
   }
 }
+  out->tank_used_pct = MINIMED_GAUGE_UNKNOWN;
+#ifdef CONFIG_MINIMED_SMILEY
+    out->tank_used_pct = minimed_gauge_tank_pct(s_stats_reservoir_mu);
+#endif

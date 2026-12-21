@@ -37,6 +37,7 @@ typedef struct {
 #ifdef CONFIG_MINIMED_SMILEY
   uint8_t sensor_used_pct; //!< of the sensor's session, or MINIMED_GAUGE_UNKNOWN
   uint8_t set_used_pct;    //!< of the infusion set's life, or MINIMED_GAUGE_UNKNOWN
+  uint8_t tank_used_pct;   //!< of a full reservoir, or MINIMED_GAUGE_UNKNOWN
 #endif
 } MinimedStatsView;
 

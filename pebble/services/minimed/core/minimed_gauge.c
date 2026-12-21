@@ -26,6 +26,13 @@ uint8_t minimed_gauge_pct(int32_t used_min, int32_t total_min) {
   return (uint8_t)(((int64_t)used_min * 100 + total_min / 2) / total_min);
 }
 
+uint8_t minimed_gauge_tank_pct(int32_t reservoir_mu) {
+  if (reservoir_mu < 0) {
+    return MINIMED_GAUGE_UNKNOWN;
+  }
+  return minimed_gauge_pct(MINIMED_TANK_FULL_MU - reservoir_mu, MINIMED_TANK_FULL_MU);
+}
+
 void minimed_gauge_format_left(char *buf, size_t size, int32_t minutes) {
   if (minutes < 0) {
     minutes = 0;

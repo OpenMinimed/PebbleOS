@@ -2635,6 +2635,11 @@ static void section_gauge(void) {
                                              minimed_gauge_pct(42, 4320) == 1 &&
                                              minimed_gauge_pct(21, 4320) == 0);
   check("gauge: all used", minimed_gauge_pct(4320, 4320) == 100);
+  check("gauge: tank full is 0 used", minimed_gauge_tank_pct(300000) == 0);
+  check("gauge: tank half", minimed_gauge_tank_pct(150000) == 50);
+  check("gauge: tank empty is 100", minimed_gauge_tank_pct(0) == 100);
+  check("gauge: tank above full is 0", minimed_gauge_tank_pct(310000) == 0);
+  check("gauge: tank unknown", minimed_gauge_tank_pct(-1) == MINIMED_GAUGE_UNKNOWN);
   check("gauge: over the life stays at 100", minimed_gauge_pct(99999, 4320) == 100);
   check("gauge: a negative time is nothing used", minimed_gauge_pct(-5, 4320) == 0);
   check("gauge: no life is unknown", minimed_gauge_pct(10, 0) == MINIMED_GAUGE_UNKNOWN &&

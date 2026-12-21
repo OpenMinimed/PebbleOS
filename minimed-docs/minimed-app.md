@@ -24,7 +24,7 @@ How the app opens depends on how it was started:
 | Gauge | 100 % is | Unknown until |
 |---|---|---|
 | Sensor | The end of the sensor session. The pump reports the length of the session. | The pump has reported the session start |
-| Set | Three days after the infusion set was started, the day the [set reminder](reminders.md) starts | The watch has seen a reservoir change (see [reminders.md](reminders.md)) |
+| Tank | A reservoir with 300 units, empty. The pump reports the level and not the size of the reservoir, so a 180-unit reservoir starts at 60 %. The time in the middle is the [estimate of the stats view](stats.md). | The pump has reported the reservoir level |
 
 A gauge with no value shows a dash and an empty bar. The fill of each gauge changes colour with
 its percent, one step per percent: green up to 50 %, then through lime to yellow at 80 %, and
