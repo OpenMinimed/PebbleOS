@@ -947,6 +947,22 @@ static void section_sensor_reminder(void) {
           !minimed_sensor_reminder_parse_expiration(two_weeks, sizeof(two_weeks), &minutes));
   }
 
+  check("offset 5905 then 10 is a new sensor", minimed_sensor_reminder_offset_fell(5905, 10));
+  check("offset growing is the same sensor", !minimed_sensor_reminder_offset_fell(10, 15));
+  check("offset repeating is the same sensor", !minimed_sensor_reminder_offset_fell(120, 120));
+  check("offset 61 under is a new sensor, 60 under is not",
+        minimed_sensor_reminder_offset_fell(100, 39) &&
+            !minimed_sensor_reminder_offset_fell(100, 40));
+  check("start from offset counts back minutes",
+        minimed_sensor_reminder_start_from_offset(100000, 10) == 100000 - 600 &&
+            minimed_sensor_reminder_start_from_offset(100, 10) == 0);
+  check("a session days later is a new one",
+        minimed_sensor_reminder_is_newer_session(1000000, 1000000 + 3 * 86400));
+  check("the same session read with a minute of error is not new",
+        !minimed_sensor_reminder_is_newer_session(1000000, 1000000 + 90) &&
+            !minimed_sensor_reminder_is_newer_session(1000000, 1000000 - 5000) &&
+            !minimed_sensor_reminder_is_newer_session(1000000, 1000000));
+
   MinimedSensorReminder state;
   const uint32_t start = make_local_epoch(2026, 9, 7, 8, 5) + 10;
   minimed_sensor_reminder_init(&state, start, duration, 0);

@@ -66,6 +66,22 @@ bool minimed_sensor_reminder_parse_expiration(const uint8_t *value, uint16_t len
   return *minutes_out != 0 && *minutes_out <= SENSOR_EXPIRATION_MAX_MIN;
 }
 
+#define SENSOR_OFFSET_FALL_MIN   60
+#define SENSOR_SAME_SESSION_SECS (10 * 60)
+
+bool minimed_sensor_reminder_offset_fell(uint16_t seen_offset, uint16_t now_offset) {
+  return (uint32_t)now_offset + SENSOR_OFFSET_FALL_MIN < seen_offset;
+}
+
+uint32_t minimed_sensor_reminder_start_from_offset(uint32_t local_now, uint16_t offset) {
+  const uint32_t back = (uint32_t)offset * 60u;
+  return local_now > back ? local_now - back : 0;
+}
+
+bool minimed_sensor_reminder_is_newer_session(uint32_t seen, uint32_t start) {
+  return start > seen && start - seen > SENSOR_SAME_SESSION_SECS;
+}
+
 bool minimed_sensor_reminder_set_session_start(MinimedSensorReminder *state, uint32_t timestamp) {
   if (timestamp == 0 || timestamp == state->session_start) return false;
   state->session_start = timestamp;

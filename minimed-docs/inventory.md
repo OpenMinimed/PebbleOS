@@ -52,13 +52,18 @@ changed last, as a date and a time in the local time zone, in the last row. The 
 | Change | How the watch sees it |
 |---|---|
 | New reservoir (and infusion set) | The reservoir level rises by more than 10 units. The same signal drives the [infusion set reminder](reminders.md). |
-| New sensor | The pump reports a sensor session that starts later than the one seen before. |
+| New sensor | The CGM time offset falls by more than an hour, which happens from the first record of a new sensor, or the pump reports a sensor session that starts later than the one seen before. |
 
 The pump does not announce a reservoir change, so the watch infers it from the level. The first
 reading after a boot only sets the baseline. A reservoir change while the watch had no link to the
 pump, and no reading before it, is therefore not seen. A new sensor is seen at the next read,
 because the last session start is stored. The watch reads the session start at each connection,
 when the pump flags a sensor change, and when the pump's sensor message changes.
+
+The pump keeps the old session start through the two-hour warm-up of a new sensor, so the session
+start alone would show the change only when the first reading arrives. The time offset of the CGM
+records restarts from zero from the first minute, so the question comes then, and the session start
+that follows is the same sensor.
 
 ### The question
 

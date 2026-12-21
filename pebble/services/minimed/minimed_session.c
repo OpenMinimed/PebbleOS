@@ -650,6 +650,30 @@ static void prv_stats_insulin(const MinimedHistEvent *ev, uint32_t ts) {
   pbl_mutex_unlock(&s_stats_lock);
 }
 
+// A sensor's time offset only grows. The pump keeps reporting the old session start through the
+// two-hour warm-up of a new sensor, so the session start read shows the change only when the
+// first reading arrives. The records restart at offset zero from the first minute, so a fall of
+// the offset tells the new sensor then. Its start is estimated from the offset; the session start
+// that follows, a few seconds later than the estimate, is the same sensor (see the inventory).
+static uint16_t s_offset_seen;
+static bool s_offset_seen_valid;
+
+static void prv_new_sensor_check(uint16_t offset) {
+  const bool fell =
+      s_offset_seen_valid && minimed_sensor_reminder_offset_fell(s_offset_seen, offset);
+  const uint16_t before = s_offset_seen;
+  s_offset_seen = offset;
+  s_offset_seen_valid = true;
+  if (!fell) {
+    return;
+  }
+  const uint32_t start = minimed_sensor_reminder_start_from_offset(
+      (uint32_t)time_utc_to_local((time_t)pbl_realtime()), offset);
+  PBL_LOG_INFO("minimed: sensor offset fell %u -> %u, new sensor from %lu", (unsigned)before,
+               (unsigned)offset, (unsigned long)start);
+  minimed_inv_sensor_session(start);
+}
+
 static void prv_parse_and_show(void) {
   // Mandatory prefix: size(1) | flags(1) | glucose SFLOAT(2) | time offset(2).
   if (s_rec_len < 6 || s_rec[0] != s_rec_len) {
@@ -677,6 +701,7 @@ static void prv_parse_and_show(void) {
     return;
   }
   const uint16_t offset = (uint16_t)(s_rec[4] | (s_rec[5] << 8));
+  prv_new_sensor_check(offset);
   const bool is_new = (!s_have_offset || offset != s_last_offset);
 
   if (mgdl == 0 || (is_new && mgdl >= SG_CEILING_MGDL)) {
