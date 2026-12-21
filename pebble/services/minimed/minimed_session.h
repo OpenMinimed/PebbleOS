@@ -37,6 +37,7 @@ typedef struct {
 #ifdef CONFIG_MINIMED_SMILEY
   uint8_t sensor_used_pct; //!< of the sensor's session, or MINIMED_GAUGE_UNKNOWN
   uint8_t set_used_pct;    //!< of the infusion set's life, or MINIMED_GAUGE_UNKNOWN
+  uint8_t tank_used_pct;   //!< of a full reservoir, or MINIMED_GAUGE_UNKNOWN
 #endif
 } MinimedStatsView;
 
@@ -58,6 +59,18 @@ typedef struct {
 } MinimedPumpInfo;
 
 void minimed_session_get_pump_info(MinimedPumpInfo *out);
+
+#ifdef CONFIG_MINIMED_DEBUG
+#include "minimed_debug.h"
+
+//! Fill `out` with what the sensor debug view shows. Safe from the app task. MinimedDbgView is
+//! about a kilobyte: the caller keeps it off its stack.
+void minimed_session_get_debug(MinimedDbgView *out);
+
+//! Write every page of the debug view to the flash log, one line per row. `view` and `lines`
+//! (MINIMED_DBG_MAX_LINES rows) are the caller's buffers.
+void minimed_session_debug_dump(MinimedDbgView *view, MinimedDbgLine *lines);
+#endif
 
 #ifdef CONFIG_MINIMED_SMILEY
 #define MINIMED_FACE_HISTORY_DAYS (MINIMED_DAYS_KEPT - 1)

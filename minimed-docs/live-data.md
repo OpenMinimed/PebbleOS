@@ -30,6 +30,14 @@ complete again within a short time, without anything stored on the watch.
 
 The backfill also feeds the [forecast](forecast.md) and the [statistics](stats.md).
 
+## When the pump has no glucose
+
+While the pump says "Sensor updating" (and in warm-up, calibration and the other states with no
+reading) the watch sends `---` instead of a value, and clears the trend arrow. The watchface
+hides the glucose, the trend arrow and the IOB once the last reading is stale. The
+[sensor debug view](sensor-debug.md) shows the pump's own state for it, with the wait estimate the
+pump gives with the alert.
+
 ## How the data reaches the watchface
 
 The watch sends the data as local AppMessages. It follows the

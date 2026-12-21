@@ -132,12 +132,10 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   const int16_t gauge_w = width - 2 * margin;
   prv_draw_gauge(ctx, GRect(margin, gauges_top, gauge_w, GAUGE_BLOCK_H), "Sensor",
                  w->view.sensor_used_pct, w->view.sensor_left_min);
-  // The set has no end of its own: what is left of its life from the day it was started.
-  const int32_t set_left_min = w->view.set_age_min == MINIMED_STATS_UNKNOWN_MIN
-                                   ? MINIMED_STATS_UNKNOWN_MIN
-                                   : MINIMED_SET_LIFE_MIN - w->view.set_age_min;
-  prv_draw_gauge(ctx, GRect(margin, gauges_top + GAUGE_BLOCK_H, gauge_w, GAUGE_BLOCK_H), "Set",
-                 w->view.set_used_pct, set_left_min);
+  // The tank has no end of its own: the time its insulin lasts at the recent rate, and the share
+  // of a full reservoir that is gone.
+  prv_draw_gauge(ctx, GRect(margin, gauges_top + GAUGE_BLOCK_H, gauge_w, GAUGE_BLOCK_H), "Tank",
+                 w->view.tank_used_pct, w->view.tank_min);
 
   if (w->menu) {
     const GPoint tip = GPoint(width / 2, height - PBL_IF_ROUND_ELSE(22, 8));

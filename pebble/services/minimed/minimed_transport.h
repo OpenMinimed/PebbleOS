@@ -34,6 +34,12 @@ typedef enum {
   MinimedChrSessionRunTime,  //!< 0x2AAB
   MinimedChrIddFeatures,     //!< Medtronic 0x0104
   MinimedChrGstBattery,      //!< Medtronic 0x0400, the transmitter's battery, plaintext
+  MinimedChrCgmStatus,       //!< CGM Status 0x2AA9, SAKE-encrypted
+  MinimedChrMdtMeasExt,      //!< Medtronic 0x0200, CGM Measurement extension
+  MinimedChrMdtConnState,    //!< Medtronic 0x0201, Sensor Connected State
+  MinimedChrMdtCalTime,      //!< Medtronic 0x0203, Sensor Calibration Time
+  MinimedChrMdtNextCal,      //!< Medtronic 0x0204, Time Of Next Calibration Recommended
+  MinimedChrMdtAlgorithm,    //!< Medtronic 0x0205, Algorithm Data
   MinimedChrCurrentTime,     //!< Current Time 0x2A2B, the pump clock
   MinimedChrDisManufacturer, //!< Device Information 0x2A29
   MinimedChrDisModel,        //!< 0x2A24

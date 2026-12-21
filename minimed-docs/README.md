@@ -25,6 +25,7 @@ Start with the [quick start](quick-start.md) to get a watch running.
 | Smiley of the day and its popup | [smiley.md](smiley.md) | `CONFIG_MINIMED_SMILEY` |
 | History export | [history-export.md](history-export.md) | `CONFIG_MINIMED_EXPORT` |
 | Supply inventory | [inventory.md](inventory.md) | `CONFIG_MINIMED_INVENTORY` |
+| Sensor debug view | [sensor-debug.md](sensor-debug.md) | `CONFIG_MINIMED_DEBUG` |
 | MiniMed app and settings | [minimed-app.md](minimed-app.md) | part of `CONFIG_MINIMED_SAKE` |
 | Pebble 2 Duo (asterix) build | [asterix-build.md](asterix-build.md) | `CONFIG_MINIMED_STUB_VOICE` |
 | Emulator support | [emulator.md](emulator.md) | `CONFIG_BT_HCI_FAKE` |
@@ -43,6 +44,7 @@ For the build, flash and test procedure, see `AGENTS.md` and the fork notes in `
 | `CONFIG_MINIMED_EXPORT` | on | `MINIMED_SAKE` | The history export. |
 | `CONFIG_MINIMED_INVENTORY` | on | `MINIMED_SAKE` | The supply inventory. |
 | `CONFIG_MINIMED_SMILEY` | on | `MINIMED_SAKE` | The smiley, its history and popup. |
+| `CONFIG_MINIMED_DEBUG` | on | `MINIMED_SAKE` | The sensor debug view and the extra sensor reads behind it. |
 | `CONFIG_MINIMED_STUB_VOICE` | automatic | `MINIMED_SAKE` | Link stand-ins for voice. On when a MiniMed build removes voice. |
 
 Set extra flags on the command line of the build script:
@@ -57,7 +59,7 @@ Set extra flags on the command line of the build script:
 |---|---|---|
 | `obelix` | Pebble Time 2 | `MINIMED_SAKE`, with the other flags at their defaults |
 | `getafix` | Pebble Round 2 | `MINIMED_SAKE`, with the other flags at their defaults |
-| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off, `MINIMED_SMILEY` off, `CONSOLE` off |
+| `asterix` | Pebble 2 Duo | `MINIMED_SAKE`, voice endpoint off, `MINIMED_PREDICTOR` off, `MINIMED_EXPORT` off, `MINIMED_INVENTORY` off, `MINIMED_SMILEY` off, `MINIMED_DEBUG` off, `CONSOLE` off |
 
 ## Flash and RAM cost
 

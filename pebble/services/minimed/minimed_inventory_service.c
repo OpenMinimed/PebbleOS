@@ -136,12 +136,17 @@ void minimed_inv_sensor_session(uint32_t pump_start) {
   bool changed;
   bool first;
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
+  const uint32_t before = s_sensor_seen;
   first = s_sensor_seen == 0;
   changed = !first && pump_start > s_sensor_seen;
   if (first || changed) {
     s_sensor_seen = pump_start;
   }
   pbl_mutex_unlock(&s_lock);
+  // Every read of the session start leaves a line, so a sensor change that was not asked about
+  // can be told from one that was never seen.
+  PBL_LOG_INFO("minimed: inventory: sensor session %lu, seen %lu, first=%d changed=%d",
+               (unsigned long)pump_start, (unsigned long)before, (int)first, (int)changed);
   if (first || changed) {
     prv_store();
   }

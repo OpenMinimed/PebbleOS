@@ -116,6 +116,28 @@ typedef struct {
   MinimedPumpInfo info;
 } PumpInfoWindow;
 
+#ifdef CONFIG_MINIMED_DEBUG
+//! One page of the sensor debug view: a list of rows, each a title and a value, refreshed from
+//! the session while it is showing.
+typedef struct {
+  Window window;
+  MenuLayer menu;
+  AppTimer *timer;
+  MinimedDbgPage page;
+  int num_lines;
+  MinimedDbgView view;
+  MinimedDbgLine lines[MINIMED_DBG_MAX_LINES];
+} DebugPageWindow;
+
+//! The pages to choose from, and the row that writes them all to the flash log.
+typedef struct {
+  Window window;
+  MenuLayer menu;
+  DebugPageWindow *pages;
+  bool dumped;
+} DebugListWindow;
+#endif
+
 typedef struct {
   Window window;
   MenuLayer menu;
@@ -131,6 +153,10 @@ typedef struct {
   LogWindow log;
   StatsWindow stats;
   PumpInfoWindow pump_info;
+#ifdef CONFIG_MINIMED_DEBUG
+  DebugListWindow debug_list;
+  DebugPageWindow debug_page;
+#endif
 } MinimedSakeAppData;
 
 static bool prv_item_on(const ToggleItem *item) {
@@ -518,6 +544,100 @@ static void prv_pump_info_unload(Window *window) {
   menu_layer_deinit(&w->menu);
 }
 
+#ifdef CONFIG_MINIMED_DEBUG
+// Sensor debug: what the pump says about its sensor
+///////////////////////////////////////////////////////
+
+#define DEBUG_REFRESH_MS (SAKE_APP_MENU_REFRESH_MS * 2)
+
+static uint16_t prv_debug_page_num_rows(MenuLayer *menu, uint16_t section, void *context) {
+  const DebugPageWindow *w = context;
+  return w->num_lines;
+}
+
+static void prv_debug_page_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index,
+                                    void *context) {
+  const DebugPageWindow *w = context;
+  const MinimedDbgLine *line = &w->lines[index->row];
+  menu_cell_basic_draw(ctx, cell, line->t, line->v, NULL);
+}
+
+static void prv_debug_page_refresh(DebugPageWindow *w) {
+  minimed_session_get_debug(&w->view);
+  w->num_lines = minimed_debug_page_lines(&w->view, w->page, w->lines, MINIMED_DBG_MAX_LINES);
+  menu_layer_reload_data(&w->menu);
+}
+
+static void prv_debug_page_timer_cb(void *context) {
+  DebugPageWindow *w = context;
+  prv_debug_page_refresh(w);
+  w->timer = app_timer_register(DEBUG_REFRESH_MS, prv_debug_page_timer_cb, w);
+}
+
+static void prv_debug_page_load(Window *window) {
+  DebugPageWindow *w = window_get_user_data(window);
+  prv_init_menu(&w->menu, window, w,
+                &(MenuLayerCallbacks){
+                  .get_num_rows = prv_debug_page_num_rows,
+                  .draw_row = prv_debug_page_draw_row,
+                });
+  prv_debug_page_refresh(w);
+  w->timer = app_timer_register(DEBUG_REFRESH_MS, prv_debug_page_timer_cb, w);
+}
+
+static void prv_debug_page_unload(Window *window) {
+  DebugPageWindow *w = window_get_user_data(window);
+  app_timer_cancel(w->timer);
+  w->timer = NULL;
+  menu_layer_deinit(&w->menu);
+}
+
+// One row per page, then the row that writes all of them to the flash log.
+static uint16_t prv_debug_list_num_rows(MenuLayer *menu, uint16_t section, void *context) {
+  return MinimedDbgPageCount + 1;
+}
+
+static void prv_debug_list_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index,
+                                    void *context) {
+  const DebugListWindow *w = context;
+  if (index->row < MinimedDbgPageCount) {
+    menu_cell_basic_draw(ctx, cell, minimed_debug_page_name((MinimedDbgPage)index->row), NULL,
+                         NULL);
+    minimed_app_draw_chevron(ctx, cell);
+  } else {
+    menu_cell_basic_draw(ctx, cell, "Write to log", w->dumped ? "Written" : "All pages", NULL);
+  }
+}
+
+static void prv_debug_list_select(MenuLayer *menu, MenuIndex *index, void *context) {
+  DebugListWindow *w = context;
+  if (index->row < MinimedDbgPageCount) {
+    w->pages->page = (MinimedDbgPage)index->row;
+    app_window_stack_push(&w->pages->window, true /* animated */);
+    return;
+  }
+  minimed_session_debug_dump(&w->pages->view, w->pages->lines);
+  w->dumped = true;
+  menu_layer_reload_data(menu);
+}
+
+static void prv_debug_list_load(Window *window) {
+  DebugListWindow *w = window_get_user_data(window);
+  prv_init_menu(&w->menu, window, w,
+                &(MenuLayerCallbacks){
+                  .get_num_rows = prv_debug_list_num_rows,
+                  .draw_row = prv_debug_list_draw_row,
+                  .select_click = prv_debug_list_select,
+                });
+  w->dumped = false;
+}
+
+static void prv_debug_list_unload(Window *window) {
+  DebugListWindow *w = window_get_user_data(window);
+  menu_layer_deinit(&w->menu);
+}
+#endif
+
 // Toggle submenu
 //////////////////
 
@@ -883,6 +1003,12 @@ static void prv_forget_select(MinimedSakeAppData *data) {
   prv_forget_push();
 }
 
+#ifdef CONFIG_MINIMED_DEBUG
+static void prv_debug_select(MinimedSakeAppData *data) {
+  app_window_stack_push(&data->debug_list.window, true /* animated */);
+}
+#endif
+
 static void prv_stats_select(MinimedSakeAppData *data) {
   app_window_stack_push(&data->stats.window, true /* animated */);
 }
@@ -916,6 +1042,9 @@ static const RootItem s_root_items[] = {
 #endif
   {"Glucose unit", 0, prv_unit_subtitle, prv_unit_select},
   {"Pump link", 0, prv_mode_subtitle, prv_mode_select},
+#ifdef CONFIG_MINIMED_DEBUG
+  {"Sensor debug", 0, NULL, prv_debug_select, true},
+#endif
   {"Log", 0, NULL, prv_log_select},
   {"Forget pump", 0, NULL, prv_forget_select},
 };
@@ -1010,6 +1139,14 @@ static void prv_handle_init(void) {
   prv_window_init(&data->pump_info.window, WINDOW_NAME("MiniMed Pump Info"), &data->pump_info,
                   (WindowHandlers){.load = prv_pump_info_load, .unload = prv_pump_info_unload});
   data->stats.pump_info_window = &data->pump_info.window;
+#ifdef CONFIG_MINIMED_DEBUG
+  prv_window_init(&data->debug_page.window, WINDOW_NAME("MiniMed Sensor Debug Page"),
+                  &data->debug_page,
+                  (WindowHandlers){.load = prv_debug_page_load, .unload = prv_debug_page_unload});
+  prv_window_init(&data->debug_list.window, WINDOW_NAME("MiniMed Sensor Debug"), &data->debug_list,
+                  (WindowHandlers){.load = prv_debug_list_load, .unload = prv_debug_list_unload});
+  data->debug_list.pages = &data->debug_page;
+#endif
   prv_window_init(&data->toggle.window, WINDOW_NAME("MiniMed Toggles"), &data->toggle,
                   (WindowHandlers){.load = prv_toggle_load, .unload = prv_toggle_unload});
   prv_window_init(&data->toggle.level.window, WINDOW_NAME("MiniMed Levels"), &data->toggle.level,
