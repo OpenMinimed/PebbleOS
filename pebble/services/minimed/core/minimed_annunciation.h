@@ -17,6 +17,8 @@ typedef struct {
   uint16_t id;    // annunciation instance id
   uint8_t status; // raw status: 0x0f undetermined, 0x33 pending, 0x3c snoozed, 0x55 confirmed
   bool silenced;  // event flags bit 6: the pump raised this alert quietly (alert settings)
+  uint8_t aux_len; // bytes in aux, 0 if the record has none behind the timestamp
+  uint8_t aux[8];  // AuxInfo 3 to 6 as sent (type dependent), only as far as the flags say
 } MinimedAnnunciation;
 
 typedef enum {
@@ -31,6 +33,11 @@ MinimedAnnuncRecord minimed_annunciation_parse_record(const uint8_t *rec, uint16
 //! Short display name for an annunciation type code, or NULL if not in the table
 //! (caller shows the hex code instead). Codes: PythonPumpConnector AnnunciationType.
 const char *minimed_annunciation_name(uint16_t type);
+
+//! The pump's own estimate of how long "Sensor updating" (type 0x321) lasts, from the Wait
+//! Duration byte (first byte of the type's aux data), or NULL for a value that is not known.
+//! Wording: the MiniMed Mobile alert table.
+const char *minimed_annunciation_wait_text(uint8_t wait_duration);
 
 //! True if this alert is about a predicted/impending low BG, so showing the latest BG next to
 //! it is contextually useful. False for everything else (including alerts already about BG,
