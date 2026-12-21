@@ -10,6 +10,9 @@
 
 #define CGMS_START_TIME_BYTES 11
 #define SENSOR_EXPIRATION_VALUE_OFFSET 8
+// A sensor lasts a week. The pump pushes 0xFFFF (45 days) while it changes sensors, and that is
+// not a duration; anything over two weeks is treated the same way.
+#define SENSOR_EXPIRATION_MAX_MIN (14 * 24 * 60)
 
 static int64_t prv_days_from_civil(int32_t year, uint32_t month, uint32_t day) {
   year -= month <= 2;
@@ -60,7 +63,7 @@ bool minimed_sensor_reminder_parse_expiration(const uint8_t *value, uint16_t len
   if (len < SENSOR_EXPIRATION_VALUE_OFFSET + 2) return false;
   *minutes_out = (uint16_t)(value[SENSOR_EXPIRATION_VALUE_OFFSET] |
                             (value[SENSOR_EXPIRATION_VALUE_OFFSET + 1] << 8));
-  return *minutes_out != 0;
+  return *minutes_out != 0 && *minutes_out <= SENSOR_EXPIRATION_MAX_MIN;
 }
 
 bool minimed_sensor_reminder_set_session_start(MinimedSensorReminder *state, uint32_t timestamp) {

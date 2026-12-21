@@ -20,7 +20,8 @@ more than 10 units means the wearer changed the reservoir, and the set is change
 ## Sensor alert
 
 The watch reads the sensor session start and the session length from the pump. Together they give
-the expiry time. A new sensor session re-arms the alerts.
+the expiry time. A new sensor session re-arms the alerts. A session length of more than two weeks
+is ignored: the pump reports 45 days while it changes sensors.
 
 | Alert | When |
 |---|---|
