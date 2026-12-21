@@ -612,7 +612,7 @@ static int32_t prv_median(int32_t *a, int n) {
 // sensors showed 3 % to 4 % on their last day.
 #define NOISE_MEDIUM_X10  25
 #define NOISE_HIGH_X10    40
-#define TREND_FALLING_PCT (-25)
+#define COLLAPSE_PCT      60
 #define VCOUNTER_HIGH     20
 
 static void prv_page_health(const MinimedDbgView *v, Lines *l) {
@@ -623,11 +623,12 @@ static void prv_page_health(const MinimedDbgView *v, Lines *l) {
   const int verdict_row = l->n;
   ROW(l, "Verdict", "-");
 
-  // The samples with a real glucose value and a current, oldest first
+  // The samples with a current, oldest first. A sample the pump holds back ("updating") has one
+  // too: it is what shows a sensor failing. "Starting" samples carry no current.
   int idx[MINIMED_DBG_SG_N];
   int nr = 0;
   for (int i = 0; i < d->sg_n; i++) {
-    if (d->sg[i].has_isig && d->sg[i].isig > 0 && d->sg[i].sg < SG_SPECIAL_CODE)
+    if (d->sg[i].has_isig && d->sg[i].isig > 0 && d->sg[i].sg != MINIMED_HIST_SG_STARTING)
       idx[nr++] = i;
   }
 
@@ -692,8 +693,17 @@ static void prv_page_health(const MinimedDbgView *v, Lines *l) {
     const int pct = f > 0 ? (int)((n - f) * 100 / f) : 0;
     prv_age(buf2, sizeof(buf2), d->sg[idx[nr - 1]].when, d->sg[idx[0]].when);
     ROW(l, "Current trend", "%+d %% in %s", pct, buf2);
-    if (pct <= TREND_FALLING_PCT)
-      parts[np++] = "falling";
+  }
+
+  // The current collapsing while the pump holds the glucose back: the newest sample has a code
+  // instead of a value, and its current is under 60 % of the highest of the 12 before it. A
+  // falling current alone is not a finding: the current follows the glucose.
+  if (nr >= 6 && last->sg >= SG_SPECIAL_CODE) {
+    uint16_t top = 0;
+    for (int k = nr > 13 ? nr - 13 : 0; k < nr - 1; k++)
+      top = d->sg[idx[k]].isig > top ? d->sg[idx[k]].isig : top;
+    if (top > 0 && last->isig * 100u < top * COLLAPSE_PCT)
+      parts[np++] = "collapsing";
   }
 
   // V counter, against what that age usually has
@@ -708,7 +718,7 @@ static void prv_page_health(const MinimedDbgView *v, Lines *l) {
     ROW(l, "V counter", "%d", (int)last->v_counter);
   }
 
-  if (last->sg > 0)
+  if (last->sg > 0 && last->sg < SG_SPECIAL_CODE)
     ROW(l, "SG per raw", "%u.%u", (unsigned)(last->sg * 100u / last->isig / 10u),
         (unsigned)(last->sg * 100u / last->isig % 10u));
   if (life_pct >= 95)

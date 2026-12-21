@@ -2964,8 +2964,24 @@ static void section_debug(void) {
   }
   n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
   check("health: a noisy sensor says so", dbg_has(lines, n, "Noise", "high"));
-  check("health: the verdict names every finding",
-        dbg_has(lines, n, "Verdict", "noisy, falling, V high"));
+  check("health: the verdict names every finding", dbg_has(lines, n, "Verdict", "noisy, V high"));
+  // A real failure (a sensor's current collapsing while the pump held the glucose back)
+  static const uint16_t fail_isig[] = {3661, 3654, 3661, 3577, 3507, 3504, 3477, 3380,
+                                       3904, 4055, 2906, 2238, 1821, 1527, 1252, 1097};
+  minimed_debug_init(&hv.d);
+  for (int i = 0; i < 16; i++) {
+    MinimedHistSg h = {
+      .seq = (uint32_t)i,
+      .sg = (uint16_t)(i < 10 ? 212 : 0x0303),
+      .has_isig = true,
+      .isig = fail_isig[i],
+      .v_counter = (int16_t)(-52 - i)
+    };
+    minimed_debug_sg(&hv.d, &h, hv.now - (uint32_t)(16 - i) * 300);
+  }
+  n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
+  check("health: a collapsing current under held-back glucose is named",
+        dbg_has(lines, n, "Verdict", "collapsing"));
   minimed_debug_init(&hv.d);
   n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
   check("health: no samples is said", dbg_has(lines, n, "Current", "no samples yet"));

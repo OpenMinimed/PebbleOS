@@ -52,8 +52,17 @@ the page works a minute after a boot. It answers three questions.
 - **Has it aged?** The V counter moves further from zero over a sensor's life, by about 3 a day
   (from about -46 at the start to about -60 or -80 after a week in that log). The page shows the
   value next to the typical one for the sensor's age, and the verdict says `V high` when it is 20
-  further out. The raw current also falls on the last day (to 60 % to 70 % of its level): a drop
-  of a quarter over the window is `falling`. `end near` is shown above 95 % of the sensor's life.
+  further out. `end near` is shown above 95 % of the sensor's life.
+- **Is it failing?** The raw current follows the glucose, so a falling current alone says
+  nothing. The verdict says `collapsing` when the pump holds the glucose back (a code instead of a
+  value, such as "updating") and the newest current is under 60 % of the highest of the twelve
+  samples before it. In the one failure of the last days (a sensor that stopped after four days)
+  the current jumped by 15 %, the V counter fell by 24 in two hours, and the current then dropped
+  from 4055 to 663 in 95 minutes while the pump showed "updating"; the verdict would have said
+  `collapsing` 5 minutes after the first held-back sample, 20 minutes before the pump's alert and
+  90 minutes before its "Change sensor". The jump and the V counter fall alone were not reliable:
+  checked on 19 000 samples, a V counter fall of 8 in 30 minutes, or a 12 % step of the current,
+  was followed by a held-back sample or a new sensor within 4 hours in under a third of the cases.
 - **How much life is left?** The share of the sensor's life that is used, from the session start
   and end, with the age.
 
