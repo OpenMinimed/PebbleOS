@@ -20,21 +20,48 @@ ages, such as `45s`, `12m`, `1h05m` and `2d03h`.
 
 | Page | What it shows |
 |---|---|
+| Health | A verdict on how the sensor is doing, and what it rests on: how much of its life is used, the raw current (ISIG), its noise, its trend over the last four hours, and the V counter against what the sensor's age usually has. See below. |
 | State | The Sensor Message State, with its name and how long it has had that value. The Sensor Connectivity State as four letters: `O` on, `P` paired, `L` signal lost, `D` detached. The calibration readiness, the label the watchface gets, whether the pump has no glucose, and the age of the read. |
 | CGM record | The newest CGM Measurement record as the pump sent it, in hex, and decoded: flags, glucose, time offset, the three status octets with bit names, the trend and the quality. How many new records, how many re-reads and how many came without a glucose value, and the run of such records now. The last real value and its age. |
-| SG history | The newest SG Measurement records of the pump's event log, with the raw SG code (`0301` starting, `0303` updating, `0308` above, `030d` below), the ISIG and the V counter. |
+| SG history | The newest eight SG Measurement records of the pump's event log (the watch keeps the newest 48, four hours), with the raw SG code (`0301` starting, `0303` updating, `0308` above, `030d` below), the ISIG and the V counter. |
 | Pushes | The newest IDD Status Changed pushes that concern the sensor, with the names of the bits: `cgm`, `eol`, `smsg` (sensor status message), `sconn` (sensor connectivity), `schg` (sensor changed), `warm`, `cali`, `early`. Pushes of the pump's other bits are not kept. |
 | Alarms | The newest sensor alerts (sensor, transmitter and calibration alerts, types 0x307 to 0x321 and 0x345 to 0x34c, and 0x365), with the type, the name, the status and the aux data as sent. For "Sensor updating" the pump's wait estimate. Low and high SG alerts and the pump's own are not kept. |
 | Timeline | The changes in order, newest first: a new Sensor Message State or Connectivity State, the pump having no glucose or having it again, a run of records without a value starting or ending, and each sensor alert. |
 | Session | When the sensor started and when it ends, and the transmitter battery. |
 | Extra reads | The bytes of the sensor characteristics that the normal poll does not read. See below. |
 
-The last row of the list, **Write to log**, writes every page to the flash log, one line per row,
-tagged `minimed: dbg`. Read it with `tools/dump_flash_logs.py` (see `AGENTS.md`). The screen is
+The list ends with two rows. **Raw current graph** draws the raw current and the V counter of the
+kept samples as two lines, oldest at the left, with the newest value and the range written on each.
+**Write to log** writes every page to the flash log, one line per row, tagged `minimed: dbg`, and
+then every kept sample, oldest first, tagged `minimed: dbg sample`: its age, its SG code, its raw
+current and its V counter. Read it with `tools/dump_flash_logs.py` (see `AGENTS.md`). The screen is
 small, and a log line can be kept and compared.
 
 The history holds the newest 8 SG records, 8 pushes, 6 alarms and 16 timeline entries. It lives in
 RAM, so a reboot clears it.
+
+## The Health page
+
+The watch keeps the newest 48 samples (four hours), the live ones and what the backfill reads, so
+the page works a minute after a boot. It answers three questions.
+
+- **Is the sensor noisy?** The noise is the typical step between two samples five minutes apart,
+  as a share of the typical raw current, over the newest two hours. In the 12 sensors of one
+  pump's event log, 1 % to 2.5 % was normal and failing sensors showed 3 % to 4 % on their last
+  day. The page says `low` below 2.5 %, `medium` up to 4 % and `high` above.
+- **Has it aged?** The V counter moves further from zero over a sensor's life, by about 3 a day
+  (from about -46 at the start to about -60 or -80 after a week in that log). The page shows the
+  value next to the typical one for the sensor's age, and the verdict says `V high` when it is 20
+  further out. The raw current also falls on the last day (to 60 % to 70 % of its level): a drop
+  of a quarter over the window is `falling`. `end near` is shown above 95 % of the sensor's life.
+- **How much life is left?** The share of the sensor's life that is used, from the session start
+  and end, with the age.
+
+The thresholds come from the event log of one person's pump and are a guide, not a measurement of
+the sensor. The raw current is shown as the pump sent it, and as that number divided by 100, the
+scale CareLink uses. The meaning of the V counter is not documented by Medtronic. Short-lived
+sensors in that log (3 days) showed no V counter rise, a sudden jump of the current, or a stuck V
+counter with many `0305` codes, so a verdict of `good` is not a promise.
 
 ## What to look for in "Sensor updating"
 

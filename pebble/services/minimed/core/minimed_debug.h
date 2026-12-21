@@ -16,7 +16,8 @@
 //! feeds it, the app reads a copy and asks for text lines. Times are watch-clock seconds.
 
 #define MINIMED_DBG_REC_MAX 24 //!< raw bytes of the newest CGM record
-#define MINIMED_DBG_SG_N    8
+#define MINIMED_DBG_SG_N      48 //!< SG samples kept, oldest first: four hours at five minutes
+#define MINIMED_DBG_SG_ROWS   8  //!< how many of them the SG history page lists
 #define MINIMED_DBG_PUSH_N  8
 #define MINIMED_DBG_ALARM_N 6
 #define MINIMED_DBG_TL_N    16
@@ -126,9 +127,10 @@ typedef struct {
   uint16_t n_decrypt_fail;
   uint16_t n_gatt_err;
 
-  // Short histories, newest written last; `head` is the next slot to write.
+  // The SG samples, oldest first (they arrive late and out of order from the backfill).
   MinimedDbgSg sg[MINIMED_DBG_SG_N];
-  uint8_t sg_n, sg_head;
+  uint8_t sg_n;
+  // Short histories, newest written last; `head` is the next slot to write.
   MinimedDbgPush push[MINIMED_DBG_PUSH_N];
   uint8_t push_n, push_head;
   MinimedDbgAlarm alarm[MINIMED_DBG_ALARM_N];
@@ -151,8 +153,10 @@ void minimed_debug_cgm(MinimedDebug *d, const uint8_t *rec, uint16_t len, uint32
 //! One IDD Status Changed push.
 void minimed_debug_push(MinimedDebug *d, uint64_t flags, uint32_t now);
 
-//! One SG Measurement record of the pump's event log, read live.
-void minimed_debug_sg(MinimedDebug *d, const MinimedHistSg *sg, uint32_t now);
+//! One SG Measurement record of the pump's event log, with its time `when` (watch clock). Read live
+//! it is the arrival time; from the backfill it is the placed time. The samples are kept in time
+//! order, and one within two and a half minutes of a kept one is the same sample.
+void minimed_debug_sg(MinimedDebug *d, const MinimedHistSg *sg, uint32_t when);
 
 //! One annunciation record.
 void minimed_debug_alarm(MinimedDebug *d, const MinimedAnnunciation *a, uint32_t now);
@@ -181,6 +185,7 @@ typedef struct {
 } MinimedDbgView;
 
 typedef enum {
+  MinimedDbgPageHealth,
   MinimedDbgPageState,
   MinimedDbgPageCgm,
   MinimedDbgPageSg,
@@ -199,6 +204,10 @@ typedef struct {
 } MinimedDbgLine;
 
 const char *minimed_debug_page_name(MinimedDbgPage page);
+
+//! One row for sample `i` (0 = oldest) of the kept SG samples, for the log: age, SG code, ISIG and
+//! V counter. False when there is no such sample.
+bool minimed_debug_sample_row(const MinimedDbgView *view, int i, MinimedDbgLine *out);
 
 //! Fill `out` with the rows of `page`, at most `max` (MINIMED_DBG_MAX_LINES is always enough).
 //! Returns how many. Pure text: ages are against `view->now`.

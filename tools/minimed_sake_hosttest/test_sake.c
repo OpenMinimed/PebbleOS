@@ -2857,10 +2857,18 @@ static void section_debug(void) {
             strstr(lines[1].v, "0303 updating") != NULL && strstr(lines[1].v, "i 87") != NULL);
   for (int i = 0; i < MINIMED_DBG_SG_N + 3; i++) {
     sg.seq = (uint32_t)(20000 + i);
-    minimed_debug_sg(d, &sg, 99400 + (uint32_t)i);
+    minimed_debug_sg(d, &sg, 99400 + 300 * (uint32_t)i);
   }
   n = minimed_debug_page_lines(&view, MinimedDbgPageSg, lines, MINIMED_DBG_MAX_LINES);
-  check("debug: the SG ring keeps the newest eight", n == MINIMED_DBG_SG_N);
+  check("debug: the SG page lists the newest eight", n == MINIMED_DBG_SG_ROWS);
+  check("debug: the samples keep the newest 48, oldest first",
+        d->sg_n == MINIMED_DBG_SG_N && d->sg[0].seq == 20003 &&
+            d->sg[MINIMED_DBG_SG_N - 1].seq == 20000 + MINIMED_DBG_SG_N + 2);
+  const uint32_t t_late = 99400 + 300 * 10 + 20;
+  minimed_debug_sg(d, &sg, t_late); // within 150 s of a kept sample: the same one
+  check("debug: a sample at the same time is not added twice", d->sg_n == MINIMED_DBG_SG_N);
+  minimed_debug_sg(d, &sg, 1000); // older than all kept
+  check("debug: a sample older than everything kept is dropped", d->sg[0].when > 1000);
 
   // Pushes, with the bit names.
   minimed_debug_push(d, (1ULL << 17) | (1ULL << 18) | (1ULL << 21) | (1ULL << 15), 99800);
@@ -2920,6 +2928,50 @@ static void section_debug(void) {
         dbg_has(lines, n, "Started", "2d03h ago") && dbg_has(lines, n, "Ends", "in 4d02h"));
   check("debug: transmitter battery, none of the pump's",
         dbg_has(lines, n, "Transmitter", "76 %") && !dbg_has(lines, n, "Pump battery", "-"));
+
+  // The health page: noise, falling current, the V counter against the sensor's age.
+  static MinimedDbgView hv;
+  minimed_debug_init(&hv.d);
+  hv.now = 1000000;
+  hv.sensor_start = hv.now - 6 * 86400; // six days in, of seven
+  hv.sensor_end = hv.now + 86400;
+  for (int i = 0; i < 24; i++) { // a steady current: 1 % steps
+    MinimedHistSg h = {
+      .seq = (uint32_t)i,
+      .sg = 120,
+      .has_isig = true,
+      .isig = (uint16_t)(2400 + (i & 1) * 24),
+      .v_counter = -62
+    };
+    minimed_debug_sg(&hv.d, &h, hv.now - (uint32_t)(24 - i) * 300);
+  }
+  n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
+  check("health: a steady current is good", dbg_has(lines, n, "Verdict", "good"));
+  check("health: noise is low", dbg_has(lines, n, "Noise", "low"));
+  check("health: life used", dbg_has(lines, n, "Life used", "85 % (6d00h of 7d)"));
+  check("health: the V counter is within what its age has",
+        dbg_has(lines, n, "V counter", "-62, typical -64"));
+  minimed_debug_init(&hv.d);
+  for (int i = 0; i < 24; i++) { // big steps, a falling current, a high V counter
+    MinimedHistSg h = {
+      .seq = (uint32_t)i,
+      .sg = 120,
+      .has_isig = true,
+      .isig = (uint16_t)(2400 - i * 40 + (i & 1) * 200),
+      .v_counter = -95
+    };
+    minimed_debug_sg(&hv.d, &h, hv.now - (uint32_t)(24 - i) * 300);
+  }
+  n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
+  check("health: a noisy sensor says so", dbg_has(lines, n, "Noise", "high"));
+  check("health: the verdict names every finding",
+        dbg_has(lines, n, "Verdict", "noisy, falling, V high"));
+  minimed_debug_init(&hv.d);
+  n = minimed_debug_page_lines(&hv, MinimedDbgPageHealth, lines, MINIMED_DBG_MAX_LINES);
+  check("health: no samples is said", dbg_has(lines, n, "Current", "no samples yet"));
+  MinimedDbgLine row;
+  check("health: sample rows are readable and end",
+        !minimed_debug_sample_row(&view, 99, &row) && minimed_debug_sample_row(&view, 0, &row));
 
   // Every page fits in the line budget with every ring full.
   for (int i = 0; i < 40; i++) {

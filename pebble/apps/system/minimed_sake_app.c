@@ -129,11 +129,20 @@ typedef struct {
   MinimedDbgLine lines[MINIMED_DBG_MAX_LINES];
 } DebugPageWindow;
 
-//! The pages to choose from, and the row that writes them all to the flash log.
+//! The raw current and the V counter of the kept samples as two lines, refreshed from the session.
+typedef struct {
+  Window window;
+  Layer layer;
+  AppTimer *timer;
+  MinimedDbgView *view; //!< shared with the page window
+} DebugGraphWindow;
+
+//! The pages to choose from, the graph, and the row that writes them all to the flash log.
 typedef struct {
   Window window;
   MenuLayer menu;
   DebugPageWindow *pages;
+  DebugGraphWindow *graph;
   bool dumped;
 } DebugListWindow;
 #endif
@@ -156,6 +165,7 @@ typedef struct {
 #ifdef CONFIG_MINIMED_DEBUG
   DebugListWindow debug_list;
   DebugPageWindow debug_page;
+  DebugGraphWindow debug_graph;
 #endif
 } MinimedSakeAppData;
 
@@ -592,9 +602,94 @@ static void prv_debug_page_unload(Window *window) {
   menu_layer_deinit(&w->menu);
 }
 
-// One row per page, then the row that writes all of them to the flash log.
+// The raw current (top) and V counter (bottom) of the real samples, oldest at the left. Each line
+// runs from its smallest to its largest value; those and the newest are written on it.
+static void prv_debug_graph_line(GContext *ctx, GRect box, const MinimedDbgView *v, bool use_v,
+                                 const char *name) {
+  const MinimedDebug *d = &v->d;
+  int32_t lo = INT32_MAX, hi = INT32_MIN, last = 0;
+  for (int i = 0; i < d->sg_n; i++) {
+    if (!d->sg[i].has_isig || d->sg[i].sg >= 0x300)
+      continue;
+    const int32_t y = use_v ? d->sg[i].v_counter : d->sg[i].isig;
+    lo = y < lo ? y : lo;
+    hi = y > hi ? y : hi;
+    last = y;
+  }
+  char text[28];
+  if (hi < lo) {
+    snprintf(text, sizeof(text), "%s: no samples", name);
+    graphics_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_14), box,
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    return;
+  }
+  snprintf(text, sizeof(text), "%s %ld  (%ld..%ld)", name, (long)last, (long)lo, (long)hi);
+  graphics_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_14), box,
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  const int16_t top = box.origin.y + 16, h = box.size.h - 18, w = box.size.w - 2;
+  const uint32_t t0 = d->sg[0].when, t1 = d->sg[d->sg_n - 1].when;
+  const int32_t span = hi > lo ? hi - lo : 1;
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  GPoint prev = GPointZero;
+  bool have_prev = false;
+  for (int i = 0; i < d->sg_n; i++) {
+    if (!d->sg[i].has_isig || d->sg[i].sg >= 0x300) {
+      have_prev = false;
+      continue;
+    }
+    const int32_t y = use_v ? d->sg[i].v_counter : d->sg[i].isig;
+    const GPoint p =
+        GPoint(box.origin.x + 1 +
+                   (t1 > t0 ? (int)((uint64_t)(d->sg[i].when - t0) * (uint64_t)w / (t1 - t0)) : 0),
+               top + h - (int16_t)((y - lo) * h / span));
+    if (have_prev)
+      graphics_draw_line(ctx, prev, p);
+    prev = p;
+    have_prev = true;
+  }
+}
+
+static void prv_debug_graph_draw(Layer *layer, GContext *ctx) {
+  const DebugGraphWindow *w =
+      (const DebugGraphWindow *)((const char *)layer - offsetof(DebugGraphWindow, layer));
+  const GRect b = layer->bounds;
+  const int16_t half = b.size.h * 6 / 10;
+  prv_debug_graph_line(ctx, GRect(b.origin.x, b.origin.y, b.size.w, half), w->view, false,
+                       "Current");
+  prv_debug_graph_line(ctx, GRect(b.origin.x, b.origin.y + half, b.size.w, b.size.h - half),
+                       w->view, true, "V counter");
+}
+
+static void prv_debug_graph_refresh(DebugGraphWindow *w) {
+  minimed_session_get_debug(w->view);
+  layer_mark_dirty(&w->layer);
+}
+
+static void prv_debug_graph_timer_cb(void *context) {
+  DebugGraphWindow *w = context;
+  prv_debug_graph_refresh(w);
+  w->timer = app_timer_register(DEBUG_REFRESH_MS * 5, prv_debug_graph_timer_cb, w);
+}
+
+static void prv_debug_graph_load(Window *window) {
+  DebugGraphWindow *w = window_get_user_data(window);
+  layer_init(&w->layer, &window->layer.bounds);
+  layer_set_update_proc(&w->layer, prv_debug_graph_draw);
+  layer_add_child(&window->layer, &w->layer);
+  prv_debug_graph_refresh(w);
+  w->timer = app_timer_register(DEBUG_REFRESH_MS * 5, prv_debug_graph_timer_cb, w);
+}
+
+static void prv_debug_graph_unload(Window *window) {
+  DebugGraphWindow *w = window_get_user_data(window);
+  app_timer_cancel(w->timer);
+  w->timer = NULL;
+  layer_deinit(&w->layer);
+}
+
+// One row per page, then the graph and the row that writes all pages to the flash log.
 static uint16_t prv_debug_list_num_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return MinimedDbgPageCount + 1;
+  return MinimedDbgPageCount + 2;
 }
 
 static void prv_debug_list_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index,
@@ -604,8 +699,12 @@ static void prv_debug_list_draw_row(GContext *ctx, const Layer *cell, MenuIndex 
     menu_cell_basic_draw(ctx, cell, minimed_debug_page_name((MinimedDbgPage)index->row), NULL,
                          NULL);
     minimed_app_draw_chevron(ctx, cell);
+  } else if (index->row == MinimedDbgPageCount) {
+    menu_cell_basic_draw(ctx, cell, "Raw current graph", "Current and V counter", NULL);
+    minimed_app_draw_chevron(ctx, cell);
   } else {
-    menu_cell_basic_draw(ctx, cell, "Write to log", w->dumped ? "Written" : "All pages", NULL);
+    menu_cell_basic_draw(ctx, cell, "Write to log", w->dumped ? "Written" : "All pages and samples",
+                         NULL);
   }
 }
 
@@ -614,6 +713,10 @@ static void prv_debug_list_select(MenuLayer *menu, MenuIndex *index, void *conte
   if (index->row < MinimedDbgPageCount) {
     w->pages->page = (MinimedDbgPage)index->row;
     app_window_stack_push(&w->pages->window, true /* animated */);
+    return;
+  }
+  if (index->row == MinimedDbgPageCount) {
+    app_window_stack_push(&w->graph->window, true /* animated */);
     return;
   }
   minimed_session_debug_dump(&w->pages->view, w->pages->lines);
@@ -1145,7 +1248,12 @@ static void prv_handle_init(void) {
                   (WindowHandlers){.load = prv_debug_page_load, .unload = prv_debug_page_unload});
   prv_window_init(&data->debug_list.window, WINDOW_NAME("MiniMed Sensor Debug"), &data->debug_list,
                   (WindowHandlers){.load = prv_debug_list_load, .unload = prv_debug_list_unload});
+  prv_window_init(&data->debug_graph.window, WINDOW_NAME("MiniMed Sensor Graph"),
+                  &data->debug_graph,
+                  (WindowHandlers){.load = prv_debug_graph_load, .unload = prv_debug_graph_unload});
   data->debug_list.pages = &data->debug_page;
+  data->debug_list.graph = &data->debug_graph;
+  data->debug_graph.view = &data->debug_page.view;
 #endif
   prv_window_init(&data->toggle.window, WINDOW_NAME("MiniMed Toggles"), &data->toggle,
                   (WindowHandlers){.load = prv_toggle_load, .unload = prv_toggle_unload});

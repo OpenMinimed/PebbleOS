@@ -143,18 +143,36 @@ void minimed_debug_push(MinimedDebug *d, uint64_t flags, uint32_t now) {
     d->n_push++;
 }
 
-void minimed_debug_sg(MinimedDebug *d, const MinimedHistSg *sg, uint32_t now) {
-  MinimedDbgSg *e = &d->sg[d->sg_head];
-  e->when = now;
+static bool prv_near(uint32_t a, uint32_t b) {
+  return (a > b ? a - b : b - a) <= 150;
+}
+
+void minimed_debug_sg(MinimedDebug *d, const MinimedHistSg *sg, uint32_t when) {
+  uint8_t at = d->sg_n;
+  while (at > 0 && d->sg[at - 1].when > when)
+    at--;
+  // The same sample as a kept one, as when the backfill reads what arrived live: replace it
+  if (at > 0 && prv_near(d->sg[at - 1].when, when)) {
+    at--;
+  } else if (at < d->sg_n && prv_near(d->sg[at].when, when)) {
+    // at stays
+  } else if (d->sg_n == MINIMED_DBG_SG_N) {
+    if (at == 0)
+      return; // older than everything kept
+    memmove(&d->sg[0], &d->sg[1], (size_t)(MINIMED_DBG_SG_N - 1) * sizeof(d->sg[0]));
+    at--;
+  } else {
+    memmove(&d->sg[at + 1], &d->sg[at], (size_t)(d->sg_n - at) * sizeof(d->sg[0]));
+    d->sg_n++;
+  }
+  MinimedDbgSg *e = &d->sg[at];
+  e->when = when;
   e->seq = sg->seq;
   e->sg = sg->sg;
   e->isig = sg->isig;
   e->v_counter = sg->v_counter;
   e->has_isig = sg->has_isig;
   e->pad = 0;
-  d->sg_head = (uint8_t)((d->sg_head + 1) % MINIMED_DBG_SG_N);
-  if (d->sg_n < MINIMED_DBG_SG_N)
-    d->sg_n++;
 }
 
 // An alert about the sensor, the transmitter or a calibration; the SG level alerts and the
@@ -538,8 +556,8 @@ static void prv_page_sg(const MinimedDbgView *v, Lines *l) {
     ROW(l, "SG records", "none read yet");
     return;
   }
-  for (uint8_t i = 0; i < d->sg_n; i++) {
-    const MinimedDbgSg *e = &d->sg[(d->sg_head + MINIMED_DBG_SG_N - 1 - i) % MINIMED_DBG_SG_N];
+  for (uint8_t i = 0; i < d->sg_n && i < MINIMED_DBG_SG_ROWS; i++) {
+    const MinimedDbgSg *e = &d->sg[d->sg_n - 1 - i];
     char age[12], title[16], code[16];
     prv_age(age, sizeof(age), v->now, e->when);
     snprintf(title, sizeof(title), "%s", age);
@@ -549,6 +567,159 @@ static void prv_page_sg(const MinimedDbgView *v, Lines *l) {
     else
       ROW(l, title, "%s", code);
   }
+}
+
+bool minimed_debug_sample_row(const MinimedDbgView *v, int i, MinimedDbgLine *out) {
+  const MinimedDebug *d = &v->d;
+  if (i < 0 || i >= d->sg_n)
+    return false;
+  const MinimedDbgSg *e = &d->sg[i];
+  char age[12], code[16];
+  prv_age(age, sizeof(age), v->now, e->when);
+  prv_sg_text(code, sizeof(code), e->sg);
+  prv_set(out->t, sizeof(out->t), "%s", age);
+  if (e->has_isig)
+    prv_set(out->v, sizeof(out->v), "%s i %u v %d", code, (unsigned)e->isig, (int)e->v_counter);
+  else
+    prv_set(out->v, sizeof(out->v), "%s", code);
+  return true;
+}
+
+// Median of the first `n` values, `n` at most MINIMED_DBG_SG_N. The array is sorted in place.
+static int32_t prv_median(int32_t *a, int n) {
+  for (int i = 1; i < n; i++) {
+    const int32_t x = a[i];
+    int k = i;
+    while (k > 0 && a[k - 1] > x) {
+      a[k] = a[k - 1];
+      k--;
+    }
+    a[k] = x;
+  }
+  return n > 0 ? a[n / 2] : 0;
+}
+
+// Anything from here up is a code, not a glucose value
+#define SG_SPECIAL_CODE 0x0300
+
+// How far into its life a sensor's V counter has normally gone: about 46 at the start, and 3 more
+// for each day, in the 12 sensors of the event log this was fitted to. A rough guide, one pump.
+#define VCOUNTER_START   46
+#define VCOUNTER_PER_DAY 3
+
+// The noise of the current is the typical step between two samples five minutes apart, as a share
+// of the typical current, in tenths of a percent. 1 % to 2.5 % was normal in that log; failing
+// sensors showed 3 % to 4 % on their last day.
+#define NOISE_MEDIUM_X10  25
+#define NOISE_HIGH_X10    40
+#define TREND_FALLING_PCT (-25)
+#define VCOUNTER_HIGH     20
+
+static void prv_page_health(const MinimedDbgView *v, Lines *l) {
+  const MinimedDebug *d = &v->d;
+  char buf[24], buf2[12];
+
+  // The verdict comes first, and is written when all is known
+  const int verdict_row = l->n;
+  ROW(l, "Verdict", "-");
+
+  // The samples with a real glucose value and a current, oldest first
+  int idx[MINIMED_DBG_SG_N];
+  int nr = 0;
+  for (int i = 0; i < d->sg_n; i++) {
+    if (d->sg[i].has_isig && d->sg[i].isig > 0 && d->sg[i].sg < SG_SPECIAL_CODE)
+      idx[nr++] = i;
+  }
+
+  // Life used
+  int life_pct = -1;
+  if (v->sensor_start && v->sensor_end > v->sensor_start && v->now >= v->sensor_start) {
+    const uint32_t used = v->now - v->sensor_start, total = v->sensor_end - v->sensor_start;
+    life_pct = used >= total ? 100 : (int)((uint64_t)used * 100 / total);
+    prv_age(buf, sizeof(buf), v->now, v->sensor_start);
+    ROW(l, "Life used", "%d %% (%s of %ud)", life_pct, buf, (unsigned)(total / 86400));
+  } else {
+    ROW(l, "Life used", "-");
+  }
+
+  if (nr == 0) {
+    ROW(l, "Current", "no samples yet");
+    return;
+  }
+  const MinimedDbgSg *last = &d->sg[idx[nr - 1]];
+  ROW(l, "Current", "%u raw, %u.%02u", (unsigned)last->isig, (unsigned)(last->isig / 100),
+      (unsigned)(last->isig % 100));
+
+  // Verdict parts, filled in below
+  char verdict[30] = "";
+  const char *parts[4];
+  int np = 0;
+
+  // Noise, from the newest 24 samples
+  int32_t steps[MINIMED_DBG_SG_N], isigs[MINIMED_DBG_SG_N];
+  int ns = 0, ni = 0;
+  for (int k = nr > 24 ? nr - 24 : 0; k < nr; k++) {
+    isigs[ni++] = d->sg[idx[k]].isig;
+    if (k > 0) {
+      const MinimedDbgSg *a = &d->sg[idx[k - 1]], *b = &d->sg[idx[k]];
+      if (b->when - a->when <= 330) {
+        steps[ns++] = b->isig > a->isig ? b->isig - a->isig : a->isig - b->isig;
+      }
+    }
+  }
+  if (ns >= 6) {
+    const int32_t step = prv_median(steps, ns), level = prv_median(isigs, ni);
+    const int32_t x10 = level > 0 ? step * 1000 / level : 0;
+    const char *word =
+        x10 >= NOISE_HIGH_X10 ? "high" : (x10 >= NOISE_MEDIUM_X10 ? "medium" : "low");
+    ROW(l, "Noise", "%d.%d %% %s", (int)(x10 / 10), (int)(x10 % 10), word);
+    if (x10 >= NOISE_HIGH_X10)
+      parts[np++] = "noisy";
+    else if (x10 >= NOISE_MEDIUM_X10)
+      parts[np++] = "some noise";
+  } else {
+    ROW(l, "Noise", "too few samples");
+  }
+
+  // The current over the window: the newest six against the oldest six
+  if (nr >= 12) {
+    int32_t first[6], newest[6];
+    for (int k = 0; k < 6; k++) {
+      first[k] = d->sg[idx[k]].isig;
+      newest[k] = d->sg[idx[nr - 1 - k]].isig;
+    }
+    const int32_t f = prv_median(first, 6), n = prv_median(newest, 6);
+    const int pct = f > 0 ? (int)((n - f) * 100 / f) : 0;
+    prv_age(buf2, sizeof(buf2), d->sg[idx[nr - 1]].when, d->sg[idx[0]].when);
+    ROW(l, "Current trend", "%+d %% in %s", pct, buf2);
+    if (pct <= TREND_FALLING_PCT)
+      parts[np++] = "falling";
+  }
+
+  // V counter, against what that age usually has
+  if (v->sensor_start && v->now > v->sensor_start) {
+    const int32_t age_h = (int32_t)((v->now - v->sensor_start) / 3600);
+    const int typ = VCOUNTER_START + age_h * VCOUNTER_PER_DAY / 24;
+    const int mag = last->v_counter < 0 ? -last->v_counter : last->v_counter;
+    ROW(l, "V counter", "%d, typical %d", (int)last->v_counter, -typ);
+    if (mag - typ > VCOUNTER_HIGH)
+      parts[np++] = "V high";
+  } else {
+    ROW(l, "V counter", "%d", (int)last->v_counter);
+  }
+
+  if (last->sg > 0)
+    ROW(l, "SG per raw", "%u.%u", (unsigned)(last->sg * 100u / last->isig / 10u),
+        (unsigned)(last->sg * 100u / last->isig % 10u));
+  if (life_pct >= 95)
+    parts[np++] = "near end";
+
+  size_t at = 0;
+  for (int k = 0; k < np; k++)
+    at += (size_t)snprintf(verdict + at, sizeof(verdict) - at, "%s%s", k ? ", " : "", parts[k]);
+  if (verdict_row < l->max)
+    snprintf(l->out[verdict_row].v, sizeof(l->out[verdict_row].v), "%s", np ? verdict : "good");
+  ROW(l, "Window", "%d samples", nr);
 }
 
 static void prv_page_push(const MinimedDbgView *v, Lines *l) {
@@ -706,9 +877,9 @@ static void prv_page_extra(const MinimedDbgView *v, Lines *l) {
 }
 
 const char *minimed_debug_page_name(MinimedDbgPage page) {
-  static const char *const names[MinimedDbgPageCount] = {
-    "State", "CGM record", "SG history", "Pushes", "Alarms", "Timeline", "Session", "Extra reads"
-  };
+  static const char *const names[MinimedDbgPageCount] = {"Health",     "State",   "CGM record",
+                                                         "SG history", "Pushes",  "Alarms",
+                                                         "Timeline",   "Session", "Extra reads"};
   return (unsigned)page < MinimedDbgPageCount ? names[page] : "?";
 }
 
@@ -716,6 +887,9 @@ int minimed_debug_page_lines(const MinimedDbgView *view, MinimedDbgPage page, Mi
                              int max) {
   Lines l = {.out = out, .n = 0, .max = max};
   switch (page) {
+    case MinimedDbgPageHealth:
+      prv_page_health(view, &l);
+      break;
     case MinimedDbgPageState:
       prv_page_state(view, &l);
       break;

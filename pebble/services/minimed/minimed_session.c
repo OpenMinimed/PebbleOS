@@ -353,6 +353,10 @@ static uint16_t s_backfill_raw[MINIMED_BACKFILL_MAX_POINTS];
 static uint8_t s_backfill_n; // the newest MINIMED_BACKFILL_MAX_POINTS samples, oldest first
 static uint32_t s_backfill_secs[MINIMED_BACKFILL_MAX_POINTS]; // pump clock
 static int16_t s_backfill_mgdl[MINIMED_BACKFILL_MAX_POINTS];
+#ifdef CONFIG_MINIMED_DEBUG
+static uint16_t s_backfill_isig[MINIMED_BACKFILL_MAX_POINTS]; // 0: the record has none
+static int16_t s_backfill_vc[MINIMED_BACKFILL_MAX_POINTS];
+#endif
 // The insulin, meal and basal-rate events of the same read, for the predictor, oldest first.
 #define BACKFILL_MAX_EVENTS 64
 static uint8_t s_backfill_ne;
@@ -933,6 +937,11 @@ static void prv_backfill_record(uint8_t rec_len) {
       memmove(s_backfill_mgdl, s_backfill_mgdl + 1,
               (s_backfill_n - 1) * sizeof(s_backfill_mgdl[0]));
       memmove(s_backfill_raw, s_backfill_raw + 1, (s_backfill_n - 1) * sizeof(s_backfill_raw[0]));
+#ifdef CONFIG_MINIMED_DEBUG
+      memmove(s_backfill_isig, s_backfill_isig + 1,
+              (s_backfill_n - 1) * sizeof(s_backfill_isig[0]));
+      memmove(s_backfill_vc, s_backfill_vc + 1, (s_backfill_n - 1) * sizeof(s_backfill_vc[0]));
+#endif
       s_backfill_n--;
     }
     // Keep the samples in time order: the pump writes late ones behind newer records
@@ -941,11 +950,21 @@ static void prv_backfill_record(uint8_t rec_len) {
       s_backfill_secs[at] = s_backfill_secs[at - 1];
       s_backfill_mgdl[at] = s_backfill_mgdl[at - 1];
       s_backfill_raw[at] = s_backfill_raw[at - 1];
+#ifdef CONFIG_MINIMED_DEBUG
+      s_backfill_isig[at] = s_backfill_isig[at - 1];
+      s_backfill_vc[at] = s_backfill_vc[at - 1];
+#endif
       at--;
     }
     s_backfill_secs[at] = ev.secs;
     s_backfill_mgdl[at] = (int16_t)ev.mgdl;
     s_backfill_raw[at] = ev.sg;
+#ifdef CONFIG_MINIMED_DEBUG
+    MinimedHistSg rec_sg;
+    const bool has = minimed_history_parse_sg(s_hist, rec_len, &rec_sg) && rec_sg.has_isig;
+    s_backfill_isig[at] = has ? rec_sg.isig : 0;
+    s_backfill_vc[at] = has ? rec_sg.v_counter : 0;
+#endif
     s_backfill_n++;
     return;
   }
@@ -1104,6 +1123,15 @@ static void prv_backfill_finish(void) {
       continue;
     ts[kept] = BF_TS(s_backfill_secs[i]);
     mgdl[kept] = s_backfill_mgdl[i];
+#ifdef CONFIG_MINIMED_DEBUG
+    const MinimedHistSg dbg_sg = {
+      .sg = s_backfill_raw[i],
+      .has_isig = s_backfill_isig[i] != 0,
+      .isig = s_backfill_isig[i],
+      .v_counter = s_backfill_vc[i]
+    };
+    DBG(minimed_debug_sg(&s_dbg, &dbg_sg, ts[kept]));
+#endif
     kept++;
   }
   // Holes in what the graph gets: samples are five minutes apart, so a longer step is a gap in the
@@ -2465,6 +2493,13 @@ void minimed_session_debug_dump(MinimedDbgView *view, MinimedDbgLine *lines) {
       snprintf(row, sizeof(row), "%s: %s", lines[i].t, lines[i].v);
       PBL_LOG_INFO("minimed: dbg %s | %s", minimed_debug_page_name((MinimedDbgPage)page), row);
     }
+  }
+  // Every kept sample, oldest first: the raw current and V counter behind the glucose values
+  MinimedDbgLine one;
+  for (int i = 0; minimed_debug_sample_row(view, i, &one); i++) {
+    char row[sizeof(one.t) + sizeof(one.v) + 4];
+    snprintf(row, sizeof(row), "%s: %s", one.t, one.v);
+    PBL_LOG_INFO("minimed: dbg sample | %s", row);
   }
 }
 #endif
