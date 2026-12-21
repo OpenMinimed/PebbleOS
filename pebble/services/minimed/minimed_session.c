@@ -861,9 +861,65 @@ static bool prv_annunc_already_notified(uint16_t id) {
   return false;
 }
 
+#ifdef CONFIG_MINIMED_DEBUG
+// What kinds of record a backfill read returned, to find the ones the graph does not use: a gap
+// in the SG samples may be filled by another type. The first records of the type that the pump
+// uses for its own backfill of the transmitter's data are logged whole.
+#define BF_TYPES_MAX 12
+#define BF_TYPE_F00D 0xf00d
+#define BF_F00D_LOGS 6
+static uint16_t s_bf_type[BF_TYPES_MAX];
+static uint16_t s_bf_count[BF_TYPES_MAX];
+static uint8_t s_bf_types_n;
+static uint8_t s_bf_f00d_logged;
+
+static void prv_backfill_tally(uint8_t rec_len) {
+  if (rec_len < 2)
+    return;
+  const uint16_t type = (uint16_t)(s_hist[0] | (s_hist[1] << 8));
+  uint8_t i = 0;
+  while (i < s_bf_types_n && s_bf_type[i] != type)
+    i++;
+  if (i == s_bf_types_n) {
+    if (s_bf_types_n == BF_TYPES_MAX)
+      return;
+    s_bf_type[i] = type;
+    s_bf_count[i] = 0;
+    s_bf_types_n++;
+  }
+  if (s_bf_count[i] < UINT16_MAX)
+    s_bf_count[i]++;
+  if (type == BF_TYPE_F00D && s_bf_f00d_logged < BF_F00D_LOGS) {
+    s_bf_f00d_logged++;
+    char hex[3 * 16 + 1];
+    uint8_t n = rec_len < 16 ? rec_len : 16;
+    for (uint8_t k = 0; k < n; k++) {
+      snprintf(hex + 3 * k, 4, "%02x ", s_hist[k]);
+    }
+    PBL_LOG_INFO("minimed: backfill f00d record: %s", hex);
+  }
+}
+
+static void prv_backfill_tally_log(void) {
+  char line[BF_TYPES_MAX * 11 + 1];
+  size_t at = 0;
+  line[0] = '\0';
+  for (uint8_t i = 0; i < s_bf_types_n && at + 11 < sizeof(line); i++) {
+    at += (size_t)snprintf(line + at, sizeof(line) - at, "%04x:%u ", (unsigned)s_bf_type[i],
+                           (unsigned)s_bf_count[i]);
+  }
+  PBL_LOG_INFO("minimed: backfill record types %s", line);
+  s_bf_types_n = 0;
+  s_bf_f00d_logged = 0;
+}
+#endif
+
 // A history record read during the backfill: keep its event, timed on the pump's clock. The read
 // starts hours back, so the oldest are shifted out to keep the newest.
 static void prv_backfill_record(uint8_t rec_len) {
+#ifdef CONFIG_MINIMED_DEBUG
+  prv_backfill_tally(rec_len);
+#endif
   MinimedHistEvent ev;
   if (!minimed_history_decode(&s_backfill_clock, s_hist, rec_len, SG_FLOOR_MGDL, SG_CEILING_MGDL,
                               &ev)) {
@@ -990,6 +1046,9 @@ static void prv_hist_sg_record(uint8_t rec_len) {
 // samples to the graph, and prime the predictor with the whole window.
 static void prv_backfill_finish(void) {
   s_backfill_run = false;
+#ifdef CONFIG_MINIMED_DEBUG
+  prv_backfill_tally_log();
+#endif
   s_backfill_clock.have_ref = false;
   int32_t stats_off;
   if (prv_stats_offset(&stats_off) && s_stats_oldest != 0) {
