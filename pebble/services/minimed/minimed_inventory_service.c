@@ -6,6 +6,7 @@
 #ifdef CONFIG_MINIMED_INVENTORY
 
 #include "kernel/event_loop.h"
+#include "minimed_sensor_reminder.h"
 #include "popups/minimed_alert_popup.h"
 #include "popups/minimed_inventory_popup.h"
 
@@ -15,9 +16,10 @@
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
+#include <pbl/settings/settings.h>
+
 #include <pebble/services/clock.h>
 #include <pebble/services/time.h>
-#include <pbl/settings/settings.h>
 
 PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
@@ -138,8 +140,11 @@ void minimed_inv_sensor_session(uint32_t pump_start) {
   pbl_mutex_lock(&s_lock, PBL_FOREVER);
   const uint32_t before = s_sensor_seen;
   first = s_sensor_seen == 0;
-  changed = !first && pump_start > s_sensor_seen;
-  if (first || changed) {
+  changed = !first && minimed_sensor_reminder_is_newer_session(s_sensor_seen, pump_start);
+  // A start that is only a little later is the same session, read from its first record before
+  // (see minimed_session.c): keep it, and do not ask again.
+  const bool refined = !first && !changed && pump_start > s_sensor_seen;
+  if (first || changed || refined) {
     s_sensor_seen = pump_start;
   }
   pbl_mutex_unlock(&s_lock);
@@ -147,7 +152,7 @@ void minimed_inv_sensor_session(uint32_t pump_start) {
   // can be told from one that was never seen.
   PBL_LOG_INFO("minimed: inventory: sensor session %lu, seen %lu, first=%d changed=%d",
                (unsigned long)pump_start, (unsigned long)before, (int)first, (int)changed);
-  if (first || changed) {
+  if (first || changed || refined) {
     prv_store();
   }
   if (changed) {

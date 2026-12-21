@@ -930,6 +930,38 @@ static void section_sensor_reminder(void) {
   check("sensor expiration offset parses as minutes", minimed_sensor_reminder_parse_expiration(
                                                         expiration, sizeof(expiration), &duration) &&
                                                         duration == 10200);
+  {
+    // The pump pushes 0xFFFF while it changes sensors: that is 45 days of life, not a duration.
+    const uint8_t changing[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    uint16_t minutes = 1234;
+    check("sensor expiration 0xFFFF is not a duration",
+          !minimed_sensor_reminder_parse_expiration(changing, sizeof(changing), &minutes));
+    uint8_t two_weeks[10] = {0};
+    two_weeks[8] = (uint8_t)((14 * 24 * 60) & 0xFF);
+    two_weeks[9] = (uint8_t)((14 * 24 * 60) >> 8);
+    check("sensor expiration of two weeks is kept",
+          minimed_sensor_reminder_parse_expiration(two_weeks, sizeof(two_weeks), &minutes) &&
+              minutes == 14 * 24 * 60);
+    two_weeks[8]++;
+    check("sensor expiration beyond two weeks is not a duration",
+          !minimed_sensor_reminder_parse_expiration(two_weeks, sizeof(two_weeks), &minutes));
+  }
+
+  check("offset 5905 then 10 is a new sensor", minimed_sensor_reminder_offset_fell(5905, 10));
+  check("offset growing is the same sensor", !minimed_sensor_reminder_offset_fell(10, 15));
+  check("offset repeating is the same sensor", !minimed_sensor_reminder_offset_fell(120, 120));
+  check("offset 61 under is a new sensor, 60 under is not",
+        minimed_sensor_reminder_offset_fell(100, 39) &&
+            !minimed_sensor_reminder_offset_fell(100, 40));
+  check("start from offset counts back minutes",
+        minimed_sensor_reminder_start_from_offset(100000, 10) == 100000 - 600 &&
+            minimed_sensor_reminder_start_from_offset(100, 10) == 0);
+  check("a session days later is a new one",
+        minimed_sensor_reminder_is_newer_session(1000000, 1000000 + 3 * 86400));
+  check("the same session read with a minute of error is not new",
+        !minimed_sensor_reminder_is_newer_session(1000000, 1000000 + 90) &&
+            !minimed_sensor_reminder_is_newer_session(1000000, 1000000 - 5000) &&
+            !minimed_sensor_reminder_is_newer_session(1000000, 1000000));
 
   MinimedSensorReminder state;
   const uint32_t start = make_local_epoch(2026, 9, 7, 8, 5) + 10;
