@@ -1044,6 +1044,25 @@ static void prv_backfill_finish(void) {
     mgdl[kept] = s_backfill_mgdl[i];
     kept++;
   }
+  // Holes in what the graph gets: samples are five minutes apart, so a longer step is a gap in the
+  // pump log or in the placement of its records. Log the biggest one, with how many there are.
+  uint8_t gaps = 0;
+  uint32_t gap_max = 0;
+  uint32_t gap_at = 0;
+  for (uint8_t i = 1; i < kept; i++) {
+    const uint32_t step = ts[i] > ts[i - 1] ? ts[i] - ts[i - 1] : ts[i - 1] - ts[i];
+    if (step > 6 * 60) {
+      gaps++;
+      if (step > gap_max) {
+        gap_max = step;
+        gap_at = ts[i - 1];
+      }
+    }
+  }
+  if (gaps > 0) {
+    PBL_LOG_INFO("minimed: backfill gaps=%u biggest=%lu min after %lu s ago", (unsigned)gaps,
+                 (unsigned long)(gap_max / 60), (unsigned long)((uint32_t)pbl_realtime() - gap_at));
+  }
   // The anchor check: the newest logged sample should be the reading the watch already shows. If
   // the values differ, a newer sample landed mid-read (or the two are not the same sample) and
   // the backfilled trace may sit one step off.
