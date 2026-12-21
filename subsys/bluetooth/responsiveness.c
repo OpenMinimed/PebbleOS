@@ -340,6 +340,56 @@ void pbl_bt__responsiveness_init(void) {
   (void)ble_gap_event_listener_register(&s_listener, prv_gap_event, nullptr);
 }
 
+/* The last requests, for a post-mortem: who asked (the address of its request, which the ELF
+ * names), for what and for how long. A connection that changes its parameters every few seconds
+ * is a burden for the controller, and this says who asks for it.
+ */
+#ifdef CONFIG_NIMBLE_HCI_SF32LB
+#define HIST_N 8U
+
+struct hist_entry {
+  uint32_t ms;
+  const void *req;
+  uint16_t conn_handle;
+  uint16_t max_period_secs;
+  uint8_t state;
+};
+
+static struct hist_entry s_hist[HIST_N];
+static uint32_t s_hist_n;
+
+static void prv_hist_add(const struct pbl_bt_responsiveness_req *req, uint16_t conn_handle,
+                         enum pbl_bt_response_time_state state, uint16_t max_period_secs) {
+  struct hist_entry *e = &s_hist[s_hist_n % HIST_N];
+
+  e->ms = (uint32_t)pbl_uptime_ms();
+  e->req = req;
+  e->conn_handle = conn_handle;
+  e->max_period_secs = max_period_secs;
+  e->state = (uint8_t)state;
+  s_hist_n++;
+}
+
+void pbl_bt__responsiveness_dump(void) {
+  const uint32_t now = (uint32_t)pbl_uptime_ms();
+  const uint32_t n = s_hist_n;
+
+  for (uint32_t i = 0U; i < HIST_N && i < n; i++) {
+    const struct hist_entry *e = &s_hist[(n - 1U - i) % HIST_N];
+
+    PBL_LOG_ERR("resp: -%lu ms req %p conn %u state %u for %u s", (unsigned long)(now - e->ms),
+                e->req, (unsigned)e->conn_handle, (unsigned)e->state, (unsigned)e->max_period_secs);
+  }
+}
+#else
+static void prv_hist_add(const struct pbl_bt_responsiveness_req *req, uint16_t conn_handle,
+                         enum pbl_bt_response_time_state state, uint16_t max_period_secs) {
+}
+
+void pbl_bt__responsiveness_dump(void) {
+}
+#endif
+
 void pbl_bt_responsiveness_request(uint16_t conn_handle, struct pbl_bt_responsiveness_req *req,
                                    enum pbl_bt_response_time_state state,
                                    uint16_t max_period_secs) {
@@ -353,6 +403,8 @@ void pbl_bt_responsiveness_request(uint16_t conn_handle, struct pbl_bt_responsiv
     pbl_mutex_unlock(&s_lock);
     return;
   }
+
+  prv_hist_add(req, conn_handle, state, max_period_secs);
 
   if (state == PBL_BT_RESPONSE_TIME_MAX) {
     if (req->active && req->conn_handle == conn_handle) {
