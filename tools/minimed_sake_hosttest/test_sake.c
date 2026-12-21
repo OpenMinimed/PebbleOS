@@ -1373,6 +1373,18 @@ static void section_status(void) {
   minimed_status_compose(out, sizeof(out));
   check("warm-up re-entry", strcmp(out, "WARM-UP") == 0);
 
+  // "Sensor updating" (Do Not Calibrate): the pump shows no SG, so the BG must not stay on screen.
+  minimed_status_reset();
+  MinimedIddStatus updating = st;
+  updating.sensor_msg = 0x02; // DO_NOT_CALIBRATE
+  minimed_status_update(&updating, &tas, 2000);
+  minimed_status_compose(out, sizeof(out));
+  check("sensor updating label", strcmp(out, "SENSOR UPDATING") == 0);
+  check("sensor updating means BG invalid", minimed_status_bg_invalid());
+  minimed_status_update(&st, &tas, 2100);
+  check("sensor updating exit clears BG-invalid", !minimed_status_bg_invalid());
+  check("sensor updating exit latches recovery", minimed_status_take_bg_became_valid());
+
   // GST signal lost (connectivity bit 2) invalidates BG even with no sensor message.
   minimed_status_reset();
   MinimedIddStatus lost = st;

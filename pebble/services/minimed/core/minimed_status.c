@@ -208,7 +208,8 @@ void minimed_status_update(const MinimedIddStatus *st, const MinimedTas *tas, ui
     const bool gst_lost = (st->sensor_conn & SENSOR_CONN_GST_SIGNAL_LOST) != 0;
     const uint8_t m = st->sensor_msg;
     const bool no_glucose_state = m == SENSOR_MSG_WARM_UP || m == SENSOR_MSG_WAITING_WARM_UP ||
-                                  m == SENSOR_MSG_WAIT_TO_CALIBRATE || m == SENSOR_MSG_SEARCHING ||
+                                  m == SENSOR_MSG_WAIT_TO_CALIBRATE ||
+                                  m == SENSOR_MSG_DO_NOT_CALIBRATE || m == SENSOR_MSG_SEARCHING ||
                                   m == SENSOR_MSG_NO_SIGNAL || m == SENSOR_MSG_CHANGE_SENSOR ||
                                   m == SENSOR_MSG_NO_PAIRED_SENSOR || m == SENSOR_MSG_GST_BATTERY;
     const bool now_invalid = gst_lost || no_glucose_state;

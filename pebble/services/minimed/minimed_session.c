@@ -1831,8 +1831,10 @@ static void prv_status_publish_if_done(uint8_t completed_op) {
     if (minimed_status_bg_invalid()) {
       // The pump has no valid glucose right now (warm-up, signal lost, ...): blank the BG
       // immediately, stamped now so the watchface shows a current "---" like the pump does,
-      // instead of an old number with a climbing age. The next real reading overwrites it.
+      // instead of an old number with a climbing age. The next real reading overwrites it. The
+      // trend belongs to that old number, so it goes too.
       minimed_sake_sender_send_bg("---", now);
+      minimed_sake_sender_send_trend_arrow(false, TREND_UNKNOWN);
       s_last_bg_str[0] = '\0'; // no valid glucose: alert notifications drop the BG body
     }
   }
