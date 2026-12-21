@@ -45,6 +45,7 @@ For the build, flash and test procedure, see `AGENTS.md` and the fork notes in `
 | `CONFIG_MINIMED_INVENTORY` | on | `MINIMED_SAKE` | The supply inventory. |
 | `CONFIG_MINIMED_SMILEY` | on | `MINIMED_SAKE` | The smiley, its history and popup. |
 | `CONFIG_MINIMED_DEBUG` | on | `MINIMED_SAKE` | The sensor debug view and the extra sensor reads behind it. |
+| `CONFIG_NIMBLE_HCI_SF32LB_NO_SLEEP` | off | SiFli boards | Experiment: tells the Bluetooth controller not to sleep, to test a stall after its wake-up. Costs battery. |
 | `CONFIG_MINIMED_STUB_VOICE` | automatic | `MINIMED_SAKE` | Link stand-ins for voice. On when a MiniMed build removes voice. |
 
 Set extra flags on the command line of the build script:

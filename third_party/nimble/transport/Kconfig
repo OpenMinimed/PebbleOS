@@ -83,6 +83,14 @@ config NIMBLE_HCI_NRF_SDC_MEM_SIZE
 
 endif # NIMBLE_HCI_NRF_SDC
 
+config NIMBLE_HCI_SF32LB_NO_SLEEP
+    bool "Tell the SiFli controller not to sleep (experiment)"
+    depends on NIMBLE_HCI_SF32LB
+    help
+      Write the controller's "sleep enable" NVDS tag as 0. For finding out whether a controller
+      that stops answering after a wake-up from sleep keeps running without it. Raises the
+      battery drain; whether the ROM honours the tag is not verified.
+
 config NIMBLE_HCI_THREAD_STACK_SIZE
     int "HCI transport thread stack size in bytes"
     depends on NIMBLE_HCI_SF32LB || NIMBLE_HCI_UART || NIMBLE_HCI_NRF_SDC

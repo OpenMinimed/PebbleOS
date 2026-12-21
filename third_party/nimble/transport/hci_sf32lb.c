@@ -58,6 +58,7 @@ PBL_LOG_MODULE_DECLARE(bt, CONFIG_BT_LOG_LEVEL);
 
 #define NVDS_TAG_BD_ADDR     0x01U
 #define NVDS_TAG_WAKEUP_TIME 0x0dU
+#define NVDS_TAG_SLEEP_ENABLE 0x11U
 #define NVDS_BD_ADDR_LEN     6U
 
 #define NVDS_WAKEUP_TIME_US 4500U
@@ -602,6 +603,12 @@ static void prv_nvds_config(const uint8_t *bd_addr) {
   *p++ = 2U;
   *p++ = (uint8_t)NVDS_WAKEUP_TIME_US;
   *p++ = (uint8_t)(NVDS_WAKEUP_TIME_US >> 8);
+
+#ifdef CONFIG_NIMBLE_HCI_SF32LB_NO_SLEEP
+  *p++ = NVDS_TAG_SLEEP_ENABLE;
+  *p++ = 1U;
+  *p++ = 0U;
+#endif
 
   memcpy(p, s_nvds_defaults, sizeof(s_nvds_defaults));
   p += sizeof(s_nvds_defaults);
