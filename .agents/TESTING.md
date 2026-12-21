@@ -8,7 +8,7 @@ State and code map: `PROGRESS.md`.
 
 NORMAL is phone-only and a full Bluetooth stack restart. It is the kill switch. DUAL holds the
 phone and the pump at once, and it is the working mode. The watch boots in NORMAL and enters DUAL
-by itself after `CONFIG_MINIMED_AUTO_DUAL_SECS` (300 s) unless the mode was changed by hand. The
+by itself after `CONFIG_MINIMED_AUTO_DUAL_SECS` (60 s) unless the mode was changed by hand. The
 delay leaves time to sideload a different firmware if a DUAL build misbehaves. The mode is RAM-only.
 
 The phone session survives in DUAL, so `pebble logs`, `dump_flash_logs.py` and sideloading all work
@@ -67,7 +67,7 @@ overrides (picked up through `__has_include`). No knob uses it today.
 1. Run a host-test and a smoke-test pass first (`../AGENTS.md`).
 2. Pebble app -> Settings -> debug options -> Devices -> the watch -> Firmware Update Debug ->
    Sideload FW. Pick the slot the app asks for.
-3. After the reboot the watch is in NORMAL and enters DUAL by itself after 5 minutes. To go sooner,
+3. After the reboot the watch is in NORMAL and enters DUAL by itself after 60 seconds. To go sooner,
    set Mode to Dual in the MiniMed app.
 4. **Launch the glucose watchface once while the phone is connected.** A flash, and the phone's
    follow-up app-DB flush, leave the watchface binary off the watch. The first launch has to fetch
