@@ -1123,7 +1123,9 @@ static void prv_backfill_finish(void) {
 #undef BF_TS
   if (s_have_offset)
     minimed_forecast_backfill_bg(s_reading_ts, s_reading_mgdl);
-  s_basal_iob_ready = kept > 0;
+  // The basal part needs the delivery events of the log, not the readings: after a sensor
+  // warm-up or a long gap the window holds events and no readings.
+  s_basal_iob_ready = anchored && (kept > 0 || s_backfill_ne > 0);
   minimed_forecast_backfill_end(kept > 0, s_reading_mgdl, s_last_bg_str);
   s_backfill_n = 0;
   s_backfill_ne = 0;
