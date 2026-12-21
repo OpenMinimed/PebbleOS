@@ -17,6 +17,9 @@
 #include "minimed_annunciation.h"
 #include "minimed_carb_store.h"
 #include "minimed_basal_iob.h"
+#ifdef CONFIG_MINIMED_DEBUG
+#include "minimed_debug.h"
+#endif
 #include "minimed_forecast.h"
 #include "minimed_history.h"
 #include "minimed_export.h"
@@ -230,7 +233,21 @@ static bool s_sensorinfo_done;
 #define SI_STEP_EXPIRATION    1
 #define SI_STEP_IDD_FEATURES  2
 #define SI_STEP_SESSION_START 3
-#define SI_STEP_COUNT         4
+#ifdef CONFIG_MINIMED_DEBUG
+// More of the sensor's characteristics, for the debug view. They follow the probe, and the same
+// chain runs again from the first of them when the sensor state changes.
+#define SI_STEP_CGM_STATUS 4
+#define SI_STEP_MEAS_EXT   5
+#define SI_STEP_CONN_STATE 6
+#define SI_STEP_CAL_TIME   7
+#define SI_STEP_NEXT_CAL   8
+#define SI_STEP_ALGORITHM  9
+#define SI_STEP_COUNT      10
+static bool s_sensorinfo_active; // a chain is running
+static void prv_dbg_resweep(void);
+#else
+#define SI_STEP_COUNT 4
+#endif
 static uint8_t s_sensorinfo_step;
 // Shared line buffers: PBL_LOG is stack-hungry (see the v57 note on the devinfo sweep).
 static char s_sensorinfo_line[112];
@@ -295,6 +312,7 @@ static bool s_annunc_seen;     // the in-flight exchange delivered >= 1 record
 // only the hole since the last. A day is ~300 SG samples, ~300 microboluses and the rest.
 #define BACKFILL_FULL_SPAN  1200
 static bool s_backfill_done;   // this connection's backfill has been issued
+static bool s_backfill_wait_logged; // the line that says why it waits has been logged
 static bool s_backfill_wanted; // the next PEND_ANNUNC exchange is to be the backfill read
 static bool s_backfill_run;    // the in-flight PEND_ANNUNC exchange is the backfill read
 static MinimedHistClock s_backfill_clock;
@@ -312,7 +330,6 @@ static int32_t s_pump_clock_offset; // pump secs - watch secs, when s_pump_clock
 // A short live gap (a couple of missed 5-min CGM cycles) while already connected: re-issue the same
 // RACP history read the connect-time backfill above uses, so the pump's own log fills the hole
 // instead of leaving a permanent break in the graph and the predictor's window. Cooldown bounds how
-static bool s_backfill_wait_logged; // the line that says why it waits has been logged
 // often this can fire so a run of gaps (a bad radio patch) doesn't turn into a RACP read on every
 // poll; REFILL_GAP_MIN is set above one missed cycle (5 min) with margin for poll jitter.
 #define REFILL_GAP_MIN       12
@@ -394,6 +411,22 @@ static uint8_t s_tank_alerts;
 #define TANK_ALERT_MIN_COVERAGE  50
 static uint8_t s_pump_batt_pct = 0xFF;
 static uint8_t s_gst_batt_pct = 0xFF;
+
+#ifdef CONFIG_MINIMED_DEBUG
+// What the sensor debug view shows. Written on the MiniMed task, read by the app, both under
+// s_stats_lock; DBG() takes it, so it must not be used while the lock is held.
+static MinimedDebug s_dbg;
+#define DBG(call)                               \
+  do {                                          \
+    pbl_mutex_lock(&s_stats_lock, PBL_FOREVER); \
+    call;                                       \
+    pbl_mutex_unlock(&s_stats_lock);            \
+  } while (0)
+#else
+#define DBG(call) \
+  do {            \
+  } while (0)
+#endif
 
 // A live reading older than this on its own session clock reached us late (a calibration or
 // warm-up gap, a reconnect). Younger ones keep the receipt time, so a small clock difference
@@ -625,6 +658,7 @@ static void prv_parse_and_show(void) {
     minimed_sake_log(line);
     return;
   }
+  DBG(minimed_debug_cgm(&s_dbg, s_rec, s_rec_len, (uint32_t)pbl_realtime()));
   const uint8_t flags = s_rec[1];
   uint16_t raw = (uint16_t)(s_rec[2] | (s_rec[3] << 8));
   int32_t mgdl = prv_decode_medfloat16(raw);
@@ -913,6 +947,7 @@ static void prv_hist_sg_record(uint8_t rec_len) {
   MinimedHistSg sg;
   if (!minimed_history_parse_sg(s_hist, rec_len, &sg))
     return;
+  DBG(minimed_debug_sg(&s_dbg, &sg, (uint32_t)pbl_realtime()));
   prv_set_hist_edge(minimed_history_sg_edge(sg.sg));
 }
 
@@ -1122,6 +1157,12 @@ static void prv_backfill_maybe_request(void) {
   }
   const bool clock_unusable = s_pump_clock_failed || !HAVE(MinimedChrCurrentTime);
   if (!s_pump_clock_known && !(s_have_offset && clock_unusable)) {
+    if (clock_unusable && !s_backfill_wait_logged) {
+      // No reading to anchor on (warm-up, updating) and no pump clock: it waits for a reading.
+      s_backfill_wait_logged = true;
+      PBL_LOG_INFO("minimed: backfill waits for a reading, pump clock failed=%d have=%d",
+                   (int)s_pump_clock_failed, (int)HAVE(MinimedChrCurrentTime));
+    }
     prv_pump_clock_request();
     return; // the read's result calls back in here; a later reading also will
   }
@@ -1157,12 +1198,6 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
 static MinimedExport s_export;
 static uint32_t s_export_hi;    // last sequence number of the window being read
 static bool s_export_stale;     // the server's cursor changed during the read: drop its result
-    if (clock_unusable && !s_backfill_wait_logged) {
-      // No reading to anchor on (warm-up, updating) and no pump clock: it waits for a reading.
-      s_backfill_wait_logged = true;
-      PBL_LOG_INFO("minimed: backfill waits for a reading, pump clock failed=%d have=%d",
-                   (int)s_pump_clock_failed, (int)HAVE(MinimedChrCurrentTime));
-    }
 static bool s_export_first_read; // the read in flight asks for the pump's oldest record
 static uint32_t s_export_srv_seq;  // the server's newest sequence number, from its latest answer
 static uint32_t s_export_srv_prev; // the same at the previous summary
@@ -1361,6 +1396,7 @@ static void prv_annunc_record_done(void) {
   }
   if (s_annunc_baseline)
     return;
+  DBG(minimed_debug_alarm(&s_dbg, &a, (uint32_t)pbl_realtime()));
   if (a.silenced)
     return; // the pump raised it quietly (alert settings); mirror that choice
   // Set in the MiniMed app's menu, not a compile flag: see minimed_settings.h.
@@ -1409,6 +1445,8 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     // The pump pushes Time Of Sensor Expiration here (indicate-only char).
     uint16_t minutes;
     prv_sensorinfo_log_raw("sensor exp", data, len);
+    DBG(minimed_debug_raw(&s_dbg, MinimedDbgRawExpiration, data, len, false, 0,
+                          (uint32_t)pbl_realtime()));
     if (minimed_sensor_reminder_parse_expiration(data, len, &minutes) &&
         minimed_sensor_reminder_set_expiration(&s_sensor_reminder, minutes)) {
       minimed_settings_set_sensor_reminder(s_sensor_reminder.session_start,
@@ -1422,6 +1460,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     uint16_t plain_len = 0;
     if (!minimed_sake_decrypt(data, len, plain, sizeof(plain), &plain_len)) {
       minimed_sake_log("CGM decrypt failed");
+      DBG(s_dbg.n_decrypt_fail++);
       return;
     }
     if (s_rec_len + plain_len > sizeof(s_rec)) {
@@ -1441,6 +1480,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     if (!minimed_sake_decrypt(data, len, plain, sizeof(plain), &plain_len)) {
       minimed_sake_log("0x101 decrypt failed");
       PBL_LOG_INFO("minimed: 0x101 decrypt failed (%u bytes on the wire)", (unsigned)len);
+      DBG(s_dbg.n_decrypt_fail++);
       return;
     }
 
@@ -1450,6 +1490,7 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
     // in-flight exchange; one reset then covers a whole burst (a fingerstick fires ~5
     // indications in 15 s).
     const uint64_t flags = minimed_idd_flags_parse(plain, plain_len);
+    DBG(minimed_debug_push(&s_dbg, flags, (uint32_t)pbl_realtime()));
 
     // The full flag word (incl. continuation bits) stays logged: the higher bits are still
     // being characterised (Documentation/idd-service.md notes observation contradicting some
@@ -1479,6 +1520,11 @@ static void prv_handle_notify(MinimedChr chr, const uint8_t *data, uint16_t len,
         HAVE(MinimedChrCgmSessionStart)) {
       req |= PEND_SENSOR_START;
     }
+#ifdef CONFIG_MINIMED_DEBUG
+    if (flags & (MINIMED_IDD_FLAG_SENSOR_STATUS_MESSAGE | MINIMED_IDD_FLAG_SENSOR_CHANGED)) {
+      prv_dbg_resweep();
+    }
+#endif
     if (HAVE(MinimedChrIddRacp) && HAVE(MinimedChrIddHistory) &&
         ((flags & (MINIMED_IDD_FLAG_ANNUNCIATION | MINIMED_IDD_FLAG_HISTORY_EVENT)) != 0 ||
          !s_annunc_have)) {
@@ -1651,6 +1697,7 @@ static void prv_log_gatt_err(const char *op, MinimedGattStatus status, bool issu
     snprintf(line, sizeof(line), "%s %s=0x%04x", op, issue ? "rc" : "err", status.code);
   }
   minimed_sake_log(line);
+  DBG(s_dbg.n_gatt_err++);
   if (status.link_dead && !issue) {
     PBL_LOG_WRN("minimed: %s failed with link-dead status 0x%04x", op, (unsigned)status.code);
   }
@@ -1824,6 +1871,7 @@ static void prv_status_publish_if_done(uint8_t completed_op) {
     minimed_inv_reservoir_changed();
   }
   minimed_status_update(&s_idd_st, &s_tas, now);
+  DBG(minimed_debug_status(&s_dbg, &s_idd_st, &s_tas, minimed_status_bg_invalid(), now));
   char label[20];
   if (minimed_status_compose(label, sizeof(label))) {
     const MinimedStatusTimers timers = minimed_status_get_timers();
@@ -1895,6 +1943,11 @@ static void prv_idd_status_read_done(const MinimedEvent *e) {
           HAVE(MinimedChrCgmSessionStart)) {
         s_pending |= PEND_SENSOR_START;
       }
+#ifdef CONFIG_MINIMED_DEBUG
+      if (s_sensor_msg_seen >= 0 && s_idd_st.sensor_msg != s_sensor_msg_seen) {
+        prv_dbg_resweep();
+      }
+#endif
       s_sensor_msg_seen = s_idd_st.sensor_msg;
     }
   } else {
@@ -2234,6 +2287,46 @@ void minimed_session_get_pump_info(MinimedPumpInfo *out) {
   pbl_mutex_unlock(&s_stats_lock);
 }
 
+#ifdef CONFIG_MINIMED_DEBUG
+void minimed_session_get_debug(MinimedDbgView *out) {
+  memset(out, 0, sizeof(*out));
+  pbl_mutex_lock(&s_stats_lock, PBL_FOREVER);
+  out->d = s_dbg;
+  out->pump_batt_pct = s_pump_batt_pct == 0xFF ? MINIMED_DBG_UNKNOWN : s_pump_batt_pct;
+  out->gst_batt_pct = s_gst_batt_pct == 0xFF ? MINIMED_DBG_UNKNOWN : s_gst_batt_pct;
+  out->sensor_start = s_session_start_utc;
+  out->sensor_end = minimed_sensor_reminder_expiration(&s_sensor_reminder);
+  out->push_mode = s_push_mode;
+  out->last_traffic = s_last_pump_traffic;
+  pbl_mutex_unlock(&s_stats_lock);
+  // The status module keeps its own state; these are single reads of it.
+  if (!minimed_status_compose(out->label, sizeof(out->label)))
+    out->label[0] = '\0';
+  out->sg_below = minimed_status_sg_below();
+  out->sg_above = minimed_status_sg_above();
+  out->now = (uint32_t)pbl_realtime();
+  out->link_alive = minimed_transport_link_alive(&out->mtu);
+  unsigned int used = 0, free_bytes = 0, max_free = 0;
+  pbl_heap_stats(pbl_malloc_heap(), &used, &free_bytes, &max_free);
+  out->heap_free = free_bytes;
+  out->heap_max_free = max_free;
+}
+
+void minimed_session_debug_dump(MinimedDbgView *view, MinimedDbgLine *lines) {
+  minimed_session_get_debug(view);
+  PBL_LOG_INFO("minimed: sensor debug dump, now=%lu", (unsigned long)view->now);
+  for (int page = 0; page < MinimedDbgPageCount; page++) {
+    const int n =
+        minimed_debug_page_lines(view, (MinimedDbgPage)page, lines, MINIMED_DBG_MAX_LINES);
+    for (int i = 0; i < n; i++) {
+      char row[sizeof(lines[i].t) + sizeof(lines[i].v) + 4]; // a log line takes two strings
+      snprintf(row, sizeof(row), "%s: %s", lines[i].t, lines[i].v);
+      PBL_LOG_INFO("minimed: dbg %s | %s", minimed_debug_page_name((MinimedDbgPage)page), row);
+    }
+  }
+}
+#endif
+
 static void prv_devinfo_read_done(const MinimedEvent *e) {
   const uint8_t idx = s_devinfo_idx;
   if (idx >= DEVINFO_CHR_COUNT || e->chr != s_devinfo_chrs[idx].chr)
@@ -2342,6 +2435,20 @@ static const char *prv_sensorinfo_step_name(uint8_t step) {
       return "idd feat";
     case SI_STEP_SESSION_START:
       return "sess start";
+#ifdef CONFIG_MINIMED_DEBUG
+    case SI_STEP_CGM_STATUS:
+      return "cgm status";
+    case SI_STEP_MEAS_EXT:
+      return "meas ext";
+    case SI_STEP_CONN_STATE:
+      return "conn state";
+    case SI_STEP_CAL_TIME:
+      return "cal time";
+    case SI_STEP_NEXT_CAL:
+      return "next cal";
+    case SI_STEP_ALGORITHM:
+      return "algorithm";
+#endif
     default:
       return "?";
   }
@@ -2428,6 +2535,62 @@ static void prv_sensor_start_read_done(const MinimedEvent *e) {
   prv_op_complete();
 }
 
+// The characteristic a read step asks for. Reads by UUID over the whole handle range.
+static MinimedChr prv_sensorinfo_chr(uint8_t step) {
+  switch (step) {
+    case SI_STEP_IDD_FEATURES:
+      return MinimedChrIddFeatures;
+#ifdef CONFIG_MINIMED_DEBUG
+    case SI_STEP_CGM_STATUS:
+      return MinimedChrCgmStatus;
+    case SI_STEP_MEAS_EXT:
+      return MinimedChrMdtMeasExt;
+    case SI_STEP_CONN_STATE:
+      return MinimedChrMdtConnState;
+    case SI_STEP_CAL_TIME:
+      return MinimedChrMdtCalTime;
+    case SI_STEP_NEXT_CAL:
+      return MinimedChrMdtNextCal;
+    case SI_STEP_ALGORITHM:
+      return MinimedChrMdtAlgorithm;
+#endif
+    default:
+      return MinimedChrSessionRunTime;
+  }
+}
+
+#ifdef CONFIG_MINIMED_DEBUG
+// Where the bytes of a step go in the debug view; MinimedDbgRawCount for a step it does not keep.
+static MinimedDbgRawId prv_sensorinfo_raw_id(uint8_t step) {
+  switch (step) {
+    case SI_STEP_RUN_TIME:
+      return MinimedDbgRawRunTime;
+    case SI_STEP_CGM_STATUS:
+      return MinimedDbgRawCgmStatus;
+    case SI_STEP_MEAS_EXT:
+      return MinimedDbgRawMeasExt;
+    case SI_STEP_CONN_STATE:
+      return MinimedDbgRawConnState;
+    case SI_STEP_CAL_TIME:
+      return MinimedDbgRawCalTime;
+    case SI_STEP_NEXT_CAL:
+      return MinimedDbgRawNextCal;
+    case SI_STEP_ALGORITHM:
+      return MinimedDbgRawAlgorithm;
+    default:
+      return MinimedDbgRawCount;
+  }
+}
+
+// Read the sensor characteristics for the debug view again: the sensor state just changed. Not
+// while a chain is already running. The reads queue behind whatever the link is doing.
+static void prv_dbg_resweep(void) {
+  if (s_link_up && s_sensorinfo_done && !s_sensorinfo_active) {
+    prv_sensorinfo_read(SI_STEP_CGM_STATUS);
+  }
+}
+#endif
+
 // Chained sweep. Steps 0 and 2 read by UUID over the whole handle range; step 1 is an
 // indicate-only characteristic, so it subscribes instead of reading and the value logs from the
 // notify handler when the pump pushes it; step 3 reads 0x2AAA by its discovered handle (a SIG
@@ -2435,9 +2598,15 @@ static void prv_sensor_start_read_done(const MinimedEvent *e) {
 static void prv_sensorinfo_read(uint8_t step) {
   if (step >= SI_STEP_COUNT) {
     s_sensorinfo_done = true;
+#ifdef CONFIG_MINIMED_DEBUG
+    s_sensorinfo_active = false;
+#endif
     PBL_LOG_DBG("minimed: sensor probe done");
     return;
   }
+#ifdef CONFIG_MINIMED_DEBUG
+  s_sensorinfo_active = true;
+#endif
   s_sensorinfo_step = step;
   MinimedGattStatus status;
   bool started;
@@ -2457,11 +2626,14 @@ static void prv_sensorinfo_read(uint8_t step) {
     started =
         minimed_transport_subscribe(MinimedChrSensorExpiration, true, TagSensorExpSub, &status);
   } else {
-    const MinimedChr chr =
-        (step == SI_STEP_IDD_FEATURES) ? MinimedChrIddFeatures : MinimedChrSessionRunTime;
+    const MinimedChr chr = prv_sensorinfo_chr(step);
     started = minimed_transport_read(chr, TagSensorInfoRead, &status);
   }
   if (!started) {
+#ifdef CONFIG_MINIMED_DEBUG
+    DBG(minimed_debug_raw(&s_dbg, prv_sensorinfo_raw_id(step), NULL, 0, false, status.code,
+                          (uint32_t)pbl_realtime()));
+#endif
     snprintf(s_sensorinfo_line, sizeof(s_sensorinfo_line), "sensor: %s rc=0x%04x",
              prv_sensorinfo_step_name(step), status.code);
     minimed_sake_log_evt(s_sensorinfo_line);
@@ -2483,17 +2655,27 @@ static void prv_sensorinfo_done(const MinimedEvent *e) {
   if (e->status.ok && e->len >= 1) {
     uint8_t plain[24];
     uint16_t plain_len = sizeof(plain);
-    if (prv_sensorinfo_log_value(prv_sensorinfo_step_name(step), e->data, e->len, plain,
-                                 &plain_len) &&
-        e->tag == TagSessionStartRead) {
+    const bool decrypted = prv_sensorinfo_log_value(prv_sensorinfo_step_name(step), e->data, e->len,
+                                                    plain, &plain_len);
+    if (decrypted && e->tag == TagSessionStartRead) {
       prv_sensor_start_update(plain, plain_len);
     }
+#ifdef CONFIG_MINIMED_DEBUG
+    // What the pump sent, or what it decrypts to.
+    DBG(minimed_debug_raw(&s_dbg, prv_sensorinfo_raw_id(step), decrypted ? plain : e->data,
+                          decrypted ? plain_len : e->len, decrypted, 0, (uint32_t)pbl_realtime()));
+#endif
   } else {
+#ifdef CONFIG_MINIMED_DEBUG
+    DBG(minimed_debug_raw(&s_dbg, prv_sensorinfo_raw_id(step), NULL, 0, false,
+                          e->status.code ? e->status.code : MINIMED_DBG_ABSENT,
+                          (uint32_t)pbl_realtime()));
+#endif
     snprintf(s_sensorinfo_line, sizeof(s_sensorinfo_line), "sensor: %s err=0x%04x len=%u",
              prv_sensorinfo_step_name(step), e->status.code, e->len);
     PBL_LOG_INFO("SAKE: %s", s_sensorinfo_line);
     if (e->tag == TagSessionStartRead) {
-      prv_sensorinfo_read(SI_STEP_COUNT);
+      prv_sensorinfo_read(SI_STEP_SESSION_START + 1); // the sweep goes on without it
       return;
     }
   }
@@ -2612,6 +2794,8 @@ static void prv_setup_done(const MinimedEvent *e) {
         minimed_sake_log(line);
         return;
       }
+      DBG(minimed_debug_raw(&s_dbg, MinimedDbgRawCgmFeature, e->data, e->len, false, 0,
+                            (uint32_t)pbl_realtime()));
       snprintf(line, sizeof(line), "CGM feat %u:%02x %02x", e->len, e->len > 0 ? e->data[0] : 0,
                e->len > 1 ? e->data[1] : 0);
       PBL_LOG_DBG("minimed: %s", line);
@@ -2710,6 +2894,10 @@ static void prv_link_up(void) {
   minimed_task_timer_start(TimerHeap, HEAP_LOG_INTERVAL_SECS * 1000);
   memset(s_have, 0, sizeof(s_have)); // re-discovered per connection; a stale one could alias
   s_sensorinfo_done = false;
+  s_backfill_wait_logged = false;
+#ifdef CONFIG_MINIMED_DEBUG
+  s_sensorinfo_active = false;
+#endif
   s_rec_len = 0;
   s_srcp_len = 0;
   s_hist_len = 0;
@@ -2844,6 +3032,9 @@ static void prv_gatt_done(const MinimedEvent *e) {
 }
 
 void minimed_session_init(void) {
+#ifdef CONFIG_MINIMED_DEBUG
+  minimed_debug_init(&s_dbg);
+#endif
   minimed_settings_init();
   minimed_forecast_init();
   minimed_inv_load();
@@ -2894,7 +3085,6 @@ void minimed_session_handle_event(const MinimedEvent *e) {
       break;
   }
   if (!s_link_up)
-  s_backfill_wait_logged = false;
     return; // a result from a link that is already gone
   switch ((MinimedEventType)e->type) {
     case MinimedEventDiscovered:
@@ -2955,6 +3145,7 @@ void minimed_session_get_stats(MinimedStatsView *out) {
 #ifdef CONFIG_MINIMED_SMILEY
   out->sensor_used_pct = MINIMED_GAUGE_UNKNOWN;
   out->set_used_pct = MINIMED_GAUGE_UNKNOWN;
+  out->tank_used_pct = MINIMED_GAUGE_UNKNOWN;
   if (expiry != 0) {
     const int32_t total_min = s_sensor_reminder.expiration_minutes;
     out->sensor_used_pct = minimed_gauge_pct(total_min - out->sensor_left_min, total_min);
@@ -2969,9 +3160,8 @@ void minimed_session_get_stats(MinimedStatsView *out) {
   if (s_stats_reservoir_mu != INT32_MIN && s_stats_reservoir_mu >= 0) {
     out->reservoir_mu = s_stats_reservoir_mu;
     out->tank_min = tank_min;
-  }
-}
-  out->tank_used_pct = MINIMED_GAUGE_UNKNOWN;
 #ifdef CONFIG_MINIMED_SMILEY
     out->tank_used_pct = minimed_gauge_tank_pct(s_stats_reservoir_mu);
 #endif
+  }
+}

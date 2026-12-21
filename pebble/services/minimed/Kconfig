@@ -54,3 +54,14 @@ config MINIMED_INVENTORY
       Keep the stock of insulin, reservoirs, infusion sets and sensors per place (home, darling,
       stash). When the pump shows a new reservoir or a new sensor, ask which place to take the
       supplies from, and warn when the stock runs low. The count is a plain number of pieces.
+
+config MINIMED_DEBUG
+    bool "MiniMed sensor debug view"
+    depends on MINIMED_SAKE
+    default y
+    help
+      Keep what the pump says about its sensor (the raw CGM record, the status flags and states,
+      the SG records with the raw signal, the status pushes, the alarms, a timeline of the
+      changes) and show it in the MiniMed app, page by page, with a row that writes it all to the
+      flash log. Reads a few more of the pump's sensor characteristics once per connection and
+      again when the sensor state changes. About 0.9 KB of RAM and 4 KB of flash.

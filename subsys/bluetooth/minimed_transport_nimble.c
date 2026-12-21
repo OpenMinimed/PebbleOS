@@ -48,6 +48,13 @@ static const ble_uuid128_t s_idd_hist_uuid = MEDTRONIC_UUID128(0x08, 0x01);
 static const ble_uuid128_t s_sensor_exp_uuid = MEDTRONIC_UUID128(0x02, 0x02);
 static const ble_uuid128_t s_idd_features_uuid = MEDTRONIC_UUID128(0x04, 0x01);
 static const ble_uuid128_t s_gst_battery_uuid = MEDTRONIC_UUID128(0x00, 0x04);
+// The CGM service's Medtronic extension characteristics, read for the sensor debug view. The
+// pump does not say which of them are SAKE-encrypted; the session tries to decrypt each.
+static const ble_uuid128_t s_mdt_meas_ext_uuid = MEDTRONIC_UUID128(0x00, 0x02);
+static const ble_uuid128_t s_mdt_conn_state_uuid = MEDTRONIC_UUID128(0x01, 0x02);
+static const ble_uuid128_t s_mdt_cal_time_uuid = MEDTRONIC_UUID128(0x03, 0x02);
+static const ble_uuid128_t s_mdt_next_cal_uuid = MEDTRONIC_UUID128(0x04, 0x02);
+static const ble_uuid128_t s_mdt_algorithm_uuid = MEDTRONIC_UUID128(0x05, 0x02);
 
 // The read-by-UUID characteristics: no discovery, a read over the whole handle range. None of
 // these 16-bit SIG UUIDs can collide with the vendor 128-bit ones.
@@ -58,6 +65,7 @@ static const uint16_t s_by_uuid16[MinimedChrCount] = {
   [MinimedChrDisHardware] = 0x2A27, [MinimedChrDisFirmware] = 0x2A26,
   [MinimedChrDisSoftware] = 0x2A28, [MinimedChrDisSystemId] = 0x2A23,
   [MinimedChrDisPnpId] = 0x2A50,    [MinimedChrDisRegulatory] = 0x2A2A,
+  [MinimedChrCgmStatus] = 0x2AA9,
 };
 
 #define CONN_NONE 0xFFFF
@@ -252,6 +260,20 @@ static const ble_uuid_t *prv_by_uuid(MinimedChr chr, ble_uuid16_t *storage) {
   }
   if (chr == MinimedChrGstBattery) {
     return &s_gst_battery_uuid.u;
+  }
+  switch (chr) {
+    case MinimedChrMdtMeasExt:
+      return &s_mdt_meas_ext_uuid.u;
+    case MinimedChrMdtConnState:
+      return &s_mdt_conn_state_uuid.u;
+    case MinimedChrMdtCalTime:
+      return &s_mdt_cal_time_uuid.u;
+    case MinimedChrMdtNextCal:
+      return &s_mdt_next_cal_uuid.u;
+    case MinimedChrMdtAlgorithm:
+      return &s_mdt_algorithm_uuid.u;
+    default:
+      break;
   }
   *storage = (ble_uuid16_t)BLE_UUID16_INIT(s_by_uuid16[chr]);
   return &storage->u;

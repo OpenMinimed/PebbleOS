@@ -4,9 +4,10 @@
 #include "minimed_history.h"
 
 #define REC_HEADER_LEN 8
-// Time offset(2) + SG value(2). ISIG and V counter behind them are ignored, so a record truncated
-// after the value still parses.
-#define SG_MIN_LEN (REC_HEADER_LEN + 4)
+// Time offset(2) + SG value(2). ISIG(2) and V counter(2) follow them but are optional, so a
+// record truncated after the value still parses.
+#define SG_MIN_LEN  (REC_HEADER_LEN + 4)
+#define SG_FULL_LEN (REC_HEADER_LEN + 8)
 
 #define EVENT_BOLUS_DELIVERED_P1 0x0069
 #define EVENT_BASAL_RATE_CHANGED 0x0099
@@ -143,6 +144,9 @@ bool minimed_history_parse_sg(const uint8_t *rec, uint16_t len, MinimedHistSg *o
              ((uint32_t)rec[5] << 24);
   out->offset_min = (int16_t)prv_u16(rec + 8);
   out->sg = prv_u16(rec + 10);
+  out->has_isig = len >= SG_FULL_LEN;
+  out->isig = out->has_isig ? prv_u16(rec + 12) : 0;
+  out->v_counter = out->has_isig ? (int16_t)prv_u16(rec + 14) : 0;
   return true;
 }
 

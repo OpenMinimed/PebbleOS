@@ -8,6 +8,7 @@
 #include "minimed_annunciation.h"
 #include "minimed_basal_iob.h"
 #include "minimed_days.h"
+#include "minimed_debug.h"
 #include "minimed_expiry_alert.h"
 #include "minimed_export.h"
 #include "minimed_gauge.h"
@@ -513,6 +514,9 @@ static void section_backfill(void) {
                                      minimed_history_parse_sg(sg_below, sizeof(sg_below), &bl));
   check("real SG values", a.sg == 54 && b.sg == 71 && c2.sg == 76 && a.offset_min == 4 &&
                               b.offset_min == 9 && c2.offset_min == 14);
+  check("real SG records carry the ISIG and the V counter",
+        a.has_isig && a.isig == 1265 && a.v_counter == -57 && bl.sg == 0x030d && bl.isig == 1138 &&
+            bl.v_counter == -52);
   check("samples logged together are 5 min apart by their offsets",
         minimed_history_sg_secs(&ref, &b) - minimed_history_sg_secs(&ref, &a) == 300 &&
             minimed_history_sg_secs(&ref, &c2) - minimed_history_sg_secs(&ref, &b) == 300);
@@ -567,7 +571,9 @@ static void section_backfill(void) {
   check("SG record parses", minimed_history_parse_sg(rec, sizeof(rec), &sg) && sg.seq == 1337 &&
                                 sg.offset_min == 9265 && sg.sg == 141);
   check("SG truncated after the value still parses",
-        minimed_history_parse_sg(rec, 12, &sg) && sg.sg == 141);
+        minimed_history_parse_sg(rec, 12, &sg) && sg.sg == 141 && !sg.has_isig && sg.isig == 0);
+  check("SG ISIG and V counter", minimed_history_parse_sg(rec, sizeof(rec), &sg) && sg.has_isig &&
+                                     sg.isig == 0x0211 && sg.v_counter == 5);
   check("SG too short is rejected", !minimed_history_parse_sg(rec, 11, &sg));
   uint8_t other[sizeof(rec)];
   for (unsigned i = 0; i < sizeof(rec); i++)
@@ -2629,17 +2635,17 @@ static void section_days(void) {
 
 static void section_gauge(void) {
   printf("-- gauge --\n");
+  check("gauge: tank full is 0 used", minimed_gauge_tank_pct(300000) == 0);
+  check("gauge: tank half", minimed_gauge_tank_pct(150000) == 50);
+  check("gauge: tank empty is 100", minimed_gauge_tank_pct(0) == 100);
+  check("gauge: tank above full is 0", minimed_gauge_tank_pct(310000) == 0);
+  check("gauge: tank unknown", minimed_gauge_tank_pct(-1) == MINIMED_GAUGE_UNKNOWN);
   check("gauge: nothing used", minimed_gauge_pct(0, 4320) == 0);
   check("gauge: half used", minimed_gauge_pct(2160, 4320) == 50);
   check("gauge: rounded to the percent", minimed_gauge_pct(43, 4320) == 1 &&
                                              minimed_gauge_pct(42, 4320) == 1 &&
                                              minimed_gauge_pct(21, 4320) == 0);
   check("gauge: all used", minimed_gauge_pct(4320, 4320) == 100);
-  check("gauge: tank full is 0 used", minimed_gauge_tank_pct(300000) == 0);
-  check("gauge: tank half", minimed_gauge_tank_pct(150000) == 50);
-  check("gauge: tank empty is 100", minimed_gauge_tank_pct(0) == 100);
-  check("gauge: tank above full is 0", minimed_gauge_tank_pct(310000) == 0);
-  check("gauge: tank unknown", minimed_gauge_tank_pct(-1) == MINIMED_GAUGE_UNKNOWN);
   check("gauge: over the life stays at 100", minimed_gauge_pct(99999, 4320) == 100);
   check("gauge: a negative time is nothing used", minimed_gauge_pct(-5, 4320) == 0);
   check("gauge: no life is unknown", minimed_gauge_pct(10, 0) == MINIMED_GAUGE_UNKNOWN &&
@@ -2688,6 +2694,209 @@ static void section_gauge(void) {
   check("gauge: every percent from 51 to 99 has its own colour", moves);
 }
 
+// --- Section: the sensor debug store and its pages ---
+
+static const char *dbg_find(const MinimedDbgLine *lines, int n, const char *title) {
+  for (int i = 0; i < n; i++) {
+    if (strcmp(lines[i].t, title) == 0)
+      return lines[i].v;
+  }
+  return NULL;
+}
+
+// Some row with this title has `part` in its value (a title can repeat, one per alarm).
+static bool dbg_has(const MinimedDbgLine *lines, int n, const char *title, const char *part) {
+  for (int i = 0; i < n; i++) {
+    if (strcmp(lines[i].t, title) == 0 && strstr(lines[i].v, part) != NULL)
+      return true;
+  }
+  return false;
+}
+
+static void section_debug(void) {
+  printf("--- sensor debug ---\n");
+  static MinimedDbgView view;
+  static MinimedDbgLine lines[MINIMED_DBG_MAX_LINES];
+  MinimedDebug *d = &view.d;
+  minimed_debug_init(d);
+  view.now = 100000;
+
+  // Status: the first read starts the clock, a change of the sensor message is a timeline entry.
+  MinimedIddStatus st = {
+    .valid = true,
+    .therapy = 0x55,
+    .operational = 0x96,
+    .sensor_conn = 0x03,
+    .sensor_msg = 0x00,
+    .flags = 0x01
+  };
+  MinimedTas tas = {
+    .valid = true,
+    .has_auto_mode = true,
+    .shield = 0x02,
+    .readiness = 0x00,
+    .temp_target_min = 0
+  };
+  minimed_debug_status(d, &st, &tas, false, 99000);
+  check("debug: first status adds no timeline entry", d->tl_n == 0 && d->msg_since == 99000);
+  st.sensor_msg = 0x02; // Do Not Calibrate, the pump's "Sensor updating"
+  minimed_debug_status(d, &st, &tas, true, 99300);
+  check("debug: message change is on the timeline", d->tl_n == 2 && d->msg_since == 99300);
+  st.sensor_conn = 0x07; // signal lost
+  minimed_debug_status(d, &st, &tas, true, 99600);
+  check("debug: connectivity change is on the timeline", d->tl_n == 3);
+  minimed_debug_status(d, &st, &tas, true, 99900);
+  check("debug: an unchanged status adds nothing", d->tl_n == 3);
+  snprintf(view.label, sizeof(view.label), "SENSOR UPDATING");
+  int n = minimed_debug_page_lines(&view, MinimedDbgPageState, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: state page names the message", dbg_has(lines, n, "Sensor msg", "02 updating"));
+  check("debug: state page shows how long", dbg_has(lines, n, "  for", "11m"));
+  check("debug: state page shows the connection bits", dbg_has(lines, n, "Connection", "OPL-"));
+  check("debug: state page shows the smartguard state", dbg_has(lines, n, "SmartGuard", "auto"));
+  check("debug: state page shows the label", dbg_has(lines, n, "Label", "SENSOR UPDATING"));
+  check("debug: state page shows no glucose", dbg_has(lines, n, "No glucose", "yes"));
+  n = minimed_debug_page_lines(&view, MinimedDbgPageTimeline, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: timeline lists newest first, with names",
+        n == 3 && strstr(lines[0].v, "conn OP-- > OPL-") != NULL &&
+            strstr(lines[2].v, "msg none > updating") != NULL);
+
+  // A real CGM record (PythonPumpConnector): 249 mg/dL, offset 3060, trend 1.16, quality 10.
+  static const uint8_t rec[] = {0x0e, 0xc3, 0xf9, 0x00, 0xf4, 0x0b, 0x00,
+                                0x00, 0x74, 0xe0, 0x0a, 0x00, 0xe0, 0xf1};
+  minimed_debug_cgm(d, rec, sizeof(rec), 99950);
+  check("debug: first record is new", d->n_new == 1 && d->n_same == 0 && d->last_mgdl == 249);
+  minimed_debug_cgm(d, rec, sizeof(rec), 99960);
+  check("debug: the same offset again is a re-poll", d->n_new == 1 && d->n_same == 1);
+  n = minimed_debug_page_lines(&view, MinimedDbgPageCgm, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: record bytes shown",
+        strcmp(lines[0].v, "0ec3f900f40b0000") == 0 && strcmp(lines[1].v, "74e00a00e0f1") == 0);
+  check("debug: record glucose", dbg_has(lines, n, "Glucose", "249 mg/dL"));
+  check("debug: record offset", dbg_has(lines, n, "Time offset", "3060 min"));
+  check("debug: record trend and quality",
+        dbg_has(lines, n, "Trend", "1.16") && dbg_has(lines, n, "Quality", "10"));
+  check("debug: record status octets",
+        dbg_has(lines, n, "Status", "00 none") && dbg_has(lines, n, "Cal/temp", "00 none"));
+  check("debug: no warning octet when the flags do not carry one",
+        dbg_find(lines, n, "Warning") == NULL);
+
+  // A run of records without a value: a 0 marker, then a sentinel, then a real value again.
+  uint8_t marker[] = {0x0e, 0xc3, 0x00, 0x00, 0xf9, 0x0b, 0x08, 0x40, 0x74, 0xe0, 0x0a, 0x00, 0, 0};
+  minimed_debug_cgm(d, marker, sizeof(marker), 100000);
+  marker[4] = 0xfe; // the next minute counter, sentinel NaN as the glucose
+  marker[2] = 0xff;
+  marker[3] = 0x07;
+  minimed_debug_cgm(d, marker, sizeof(marker), 100300);
+  check("debug: records without a value are counted", d->marker_run == 2 && d->n_nosg == 2);
+  n = minimed_debug_page_lines(&view, MinimedDbgPageCgm, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: the run is shown", dbg_has(lines, n, "No-SG run", "2 records"));
+  check("debug: the marker record shows its status octet",
+        dbg_has(lines, n, "Status", "08 >hyper") || dbg_has(lines, n, "Status", "08"));
+  uint8_t value[sizeof(rec)];
+  memcpy(value, rec, sizeof(rec));
+  value[4] = 0xff;
+  value[5] = 0x0b;
+  minimed_debug_cgm(d, value, sizeof(value), 100600);
+  check("debug: a value ends the run", d->marker_run == 0 && d->marker_last == 2);
+
+  // SG history with the raw signal, the codes by name.
+  MinimedHistSg sg =
+      {.seq = 12345, .offset_min = 4, .sg = 0x0303, .has_isig = true, .isig = 87, .v_counter = -57};
+  minimed_debug_sg(d, &sg, 99000);
+  sg.seq = 12346;
+  sg.sg = 132;
+  sg.isig = 1265;
+  minimed_debug_sg(d, &sg, 99300);
+  n = minimed_debug_page_lines(&view, MinimedDbgPageSg, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: SG page lists two samples, newest first",
+        n == 2 && strcmp(lines[0].v, "132 i 1265 v -57") == 0 &&
+            strstr(lines[1].v, "0303 updating") != NULL && strstr(lines[1].v, "i 87") != NULL);
+  for (int i = 0; i < MINIMED_DBG_SG_N + 3; i++) {
+    sg.seq = (uint32_t)(20000 + i);
+    minimed_debug_sg(d, &sg, 99400 + (uint32_t)i);
+  }
+  n = minimed_debug_page_lines(&view, MinimedDbgPageSg, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: the SG ring keeps the newest eight", n == MINIMED_DBG_SG_N);
+
+  // Pushes, with the bit names.
+  minimed_debug_push(d, (1ULL << 17) | (1ULL << 18) | (1ULL << 21) | (1ULL << 15), 99800);
+  minimed_debug_push(d, (1ULL << 9), 99900);
+  n = minimed_debug_page_lines(&view, MinimedDbgPagePush, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: pushes are named and newest first",
+        n == 2 && strcmp(lines[0].v, "9") == 0 && strcmp(lines[1].v, "iob cgm smsg") == 0);
+
+  // Alarms: the name, the wait duration and the raw aux data.
+  MinimedAnnunciation a = {
+    .seq = 9,
+    .type = 0x321,
+    .id = 7,
+    .status = 0x33,
+    .silenced = false,
+    .aux_len = 2,
+    .aux = {5, 0}
+  };
+  minimed_debug_alarm(d, &a, 99700);
+  a.type = 0x999;
+  a.aux_len = 0;
+  minimed_debug_alarm(d, &a, 99800);
+  n = minimed_debug_page_lines(&view, MinimedDbgPageAlarm, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: an unnamed alarm shows its type", strstr(lines[0].v, "999 0x999") != NULL);
+  check("debug: the updating alarm shows its wait", dbg_has(lines, n, "  wait", "up to 1 h"));
+  check("debug: the alarm aux bytes show", dbg_has(lines, n, "  status", "aux 0500"));
+
+  // Extra reads: not read, an error, and the algorithm data decoded.
+  n = minimed_debug_page_lines(&view, MinimedDbgPageExtra, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: an unread characteristic says so", dbg_has(lines, n, "0x0205 algo", "not read"));
+  minimed_debug_raw(d, MinimedDbgRawCgmStatus, NULL, 0, false, 0x0106, 99900);
+  static const uint8_t algo[] = {0x03, 0x08, 0x00, 0x40, 0x00};
+  minimed_debug_raw(d, MinimedDbgRawAlgorithm, algo, sizeof(algo), true, 0, 99900);
+  n = minimed_debug_page_lines(&view, MinimedDbgPageExtra, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: a failed read shows the code", dbg_has(lines, n, "CGM status", "0x0106"));
+  check("debug: the algorithm bytes show", dbg_has(lines, n, "0x0205 algo", "d 5: 0308004000"));
+  check("debug: the sensor error word is decoded", dbg_has(lines, n, "  sensor err", "noisy"));
+  check("debug: the change-sensor word is decoded", dbg_has(lines, n, "  change err", "eol"));
+  check("debug: a long read is cut to what is kept",
+        (minimed_debug_raw(d, MinimedDbgRawMeasExt, rec, 40, false, 0, 99900),
+         d->raw[MinimedDbgRawMeasExt].len == MINIMED_DBG_RAW_MAX));
+
+  // Session and link pages.
+  view.now = 1000000;
+  view.sensor_start = view.now - 2 * 86400 - 3 * 3600;
+  view.sensor_end = view.now + 4 * 86400 + 2 * 3600;
+  view.gst_batt_pct = 76;
+  view.pump_batt_pct = MINIMED_DBG_UNKNOWN;
+  n = minimed_debug_page_lines(&view, MinimedDbgPageSession, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: session start and end",
+        dbg_has(lines, n, "Started", "2d03h ago") && dbg_has(lines, n, "Ends", "in 4d02h"));
+  check("debug: batteries",
+        dbg_has(lines, n, "Transmitter", "76 %") && dbg_has(lines, n, "Pump battery", "-"));
+  view.link_alive = true;
+  view.mtu = 247;
+  view.heap_free = 40000;
+  n = minimed_debug_page_lines(&view, MinimedDbgPageLink, lines, MINIMED_DBG_MAX_LINES);
+  check("debug: link page", dbg_has(lines, n, "Link", "up, mtu 247") &&
+                                dbg_has(lines, n, "Pushes", "2") &&
+                                dbg_has(lines, n, "Heap free", "40000 B"));
+
+  // Every page fits in the line budget with every ring full.
+  for (int i = 0; i < 40; i++) {
+    minimed_debug_push(d, 1ULL << 17, 99000 + (uint32_t)i);
+    a.type = (uint16_t)(0x321 + (i & 1));
+    a.aux_len = 8;
+    minimed_debug_alarm(d, &a, 99000 + (uint32_t)i);
+    st.sensor_msg = (uint8_t)(i & 7);
+    minimed_debug_status(d, &st, &tas, (i & 1) != 0, 99000 + (uint32_t)i);
+  }
+  bool fits = true;
+  for (int p = 0; p < MinimedDbgPageCount; p++) {
+    n = minimed_debug_page_lines(&view, (MinimedDbgPage)p, lines, MINIMED_DBG_MAX_LINES);
+    if (n <= 0 || n >= MINIMED_DBG_MAX_LINES)
+      fits = false;
+  }
+  check("debug: every page fits the line budget when full", fits);
+  check("debug: a page asked for with no room gives none",
+        minimed_debug_page_lines(&view, MinimedDbgPageState, lines, 0) == 0);
+}
+
 int main(void) {
   printf("=== SAKE C port host verification ===\n\n");
   section_primitives();
@@ -2715,6 +2924,7 @@ int main(void) {
   section_meal();
   section_days();
   section_gauge();
+  section_debug();
   printf("SUMMARY: %d passed, %d failed -> %s\n", g_pass, g_fail,
          g_fail == 0 ? "ALL CHECKS PASSED" : "FAILURES PRESENT");
   return g_fail == 0 ? 0 : 1;

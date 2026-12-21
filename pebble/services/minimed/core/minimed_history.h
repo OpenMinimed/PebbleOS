@@ -34,6 +34,9 @@ typedef struct {
   uint32_t seq;
   int16_t offset_min; //!< minutes after the governing Reference Time (not the CGM session clock)
   uint16_t sg;        //!< raw SG value; see minimed_history_sg_to_mgdl
+  bool has_isig;      //!< the record is long enough to carry the two fields below
+  uint16_t isig;      //!< the sensor's raw signal; CareLink shows it times 0.01
+  int16_t v_counter;  //!< unit not documented
 } MinimedHistSg;
 
 //! Pump-clock time of a sample: its Reference Time plus its offset. The offset, not the record's

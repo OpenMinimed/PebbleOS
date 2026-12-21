@@ -43,6 +43,7 @@ The rows run from the most used to the rarest, with the risky one last.
 | Overview | Opens the home screen. Only when the app was started from the launcher, and only with `CONFIG_MINIMED_SMILEY`. |
 | Details | Opens the [details view](stats.md). Its first row, **Last 7 days**, lists the seven days before today, one row each: a small [face](smiley.md), the time in range, the coefficient of variation and the mean. |
 | Supplies | Opens the [supply inventory](inventory.md). Present only with `CONFIG_MINIMED_INVENTORY`. |
+| Sensor debug | Opens the [sensor debug view](sensor-debug.md): the raw sensor state, flags and records, page by page. Present only with `CONFIG_MINIMED_DEBUG`. It sits above **Log**. |
 | Pump alerts | Opens the [alert switches](pump-alerts.md) |
 | Low prediction | Opens the [hypo model](hypo-model.md) switches and the treat threshold. Present only with `CONFIG_MINIMED_HYPO`. |
 | Meal detector | Opens the [meal detector](meal-detector.md) switches and the alert level. Present only with `CONFIG_MINIMED_MEAL`. |

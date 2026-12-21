@@ -15,6 +15,7 @@ code does not fit next to the stock features, so the asterix build trades featur
 | `CONFIG_MINIMED_PREDICTOR` | `n` | The [forecast](forecast.md) needs about 5.9 KiB of flash and 3.7 KB of kernel heap, which eats most of the margin over the heap floor. The [hypo model](hypo-model.md) goes with it. |
 | `CONFIG_MINIMED_EXPORT` | `n` | The [history export](history-export.md) saves about 2.1 KiB of flash and 0.7 KiB of RAM. |
 | `CONFIG_MINIMED_INVENTORY` | `n` | The [supply inventory](inventory.md) does not fit in the flash that is left. |
+| `CONFIG_MINIMED_DEBUG` | `n` | The [sensor debug view](sensor-debug.md) keeps about 0.9 KB of state in RAM, which comes out of the kernel heap. |
 | `CONFIG_CONSOLE` | `n` | The build is not a release build, so the UART console (shell and log backend, 1 Mbaud, receiver on) would stay powered and drain the battery. Flash logs and coredumps come over the phone link, so nothing needs it. Pass `-DCONFIG_CONSOLE=y` to get it back. |
 
 `CONFIG_MINIMED_STUB_VOICE` turns on by itself when a MiniMed build removes voice. Upstream code
