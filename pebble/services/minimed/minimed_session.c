@@ -197,6 +197,7 @@ static void prv_backfill_maybe_request(void);
 static void prv_pump_clock_request(void);
 static void prv_refill_if_gap(uint32_t prev_ts, uint32_t new_ts);
 static void prv_status_publish_if_done(uint8_t completed_op);
+static void prv_backfill_recheck_tick(uint32_t now);
 
 #define REMINDER_CHECK_SECS 60
 static MinimedSetReminder s_set_reminder;
@@ -313,6 +314,15 @@ static bool s_annunc_seen;     // the in-flight exchange delivered >= 1 record
 #define BACKFILL_FULL_SPAN  1200
 static bool s_backfill_done;   // this connection's backfill has been issued
 static bool s_backfill_wait_logged; // the line that says why it waits has been logged
+// A gap in what a backfill got may be one the pump fills later: after the transmitter has been out
+// of range, its stored readings reach the pump when the signal comes back. Read the log again a
+// few times, ten minutes apart, until the gap is gone or the tries are used.
+#define RECHECK_TRIES    4
+#define RECHECK_SECS     (10 * 60)
+#define RECHECK_AGE_SECS (3 * 60 * 60) // a gap older than this has left the graph
+static uint8_t s_recheck_left;
+static uint32_t s_recheck_at;
+static uint32_t s_recheck_gap; // where the gap was, to tell a new one from the same
 static bool s_backfill_wanted; // the next PEND_ANNUNC exchange is to be the backfill read
 static bool s_backfill_run;    // the in-flight PEND_ANNUNC exchange is the backfill read
 static MinimedHistClock s_backfill_clock;
@@ -1060,8 +1070,19 @@ static void prv_backfill_finish(void) {
     }
   }
   if (gaps > 0) {
+    const uint32_t now_s = (uint32_t)pbl_realtime();
     PBL_LOG_INFO("minimed: backfill gaps=%u biggest=%lu min after %lu s ago", (unsigned)gaps,
-                 (unsigned long)(gap_max / 60), (unsigned long)((uint32_t)pbl_realtime() - gap_at));
+                 (unsigned long)(gap_max / 60), (unsigned long)(now_s - gap_at));
+    const uint32_t moved = gap_at > s_recheck_gap ? gap_at - s_recheck_gap : s_recheck_gap - gap_at;
+    if (moved > RECHECK_SECS && now_s - gap_at < RECHECK_AGE_SECS) {
+      // A gap not seen before: look again later, in case the pump fills it
+      s_recheck_gap = gap_at;
+      s_recheck_left = RECHECK_TRIES;
+      s_recheck_at = now_s + RECHECK_SECS;
+    }
+  } else if (s_recheck_left > 0) {
+    PBL_LOG_INFO("minimed: backfill gap filled, %u tries left", (unsigned)s_recheck_left);
+    s_recheck_left = 0;
   }
   // The anchor check: the newest logged sample should be the reading the watch already shows. If
   // the values differ, a newer sample landed mid-read (or the two are not the same sample) and
@@ -1148,6 +1169,27 @@ static void prv_backfill_finish(void) {
   minimed_forecast_backfill_end(kept > 0, s_reading_mgdl, s_last_bg_str);
   s_backfill_n = 0;
   s_backfill_ne = 0;
+}
+
+// Once a minute: read the log again when the last backfill left a gap and its time has come
+static void prv_backfill_recheck_tick(uint32_t now) {
+  if (s_recheck_left == 0 || now < s_recheck_at) {
+    return;
+  }
+  if (now - s_recheck_gap >= RECHECK_AGE_SECS) {
+    s_recheck_left = 0; // the gap has left the graph
+    return;
+  }
+  if (!s_link_up || !s_annunc_have || !HAVE(MinimedChrIddRacp) || !HAVE(MinimedChrIddHistory) ||
+      s_op != 0 || (s_pending & PEND_ANNUNC) != 0) {
+    return; // try again next minute
+  }
+  s_recheck_left--;
+  s_recheck_at = now + RECHECK_SECS;
+  PBL_LOG_INFO("minimed: backfill gap not filled, reading the log again, %u tries left",
+               (unsigned)s_recheck_left);
+  s_backfill_wanted = true;
+  prv_request(PEND_ANNUNC);
 }
 
 // A new reading landed REFILL_GAP_MIN or more after the previous one: at least one CGM cycle was
@@ -1900,6 +1942,8 @@ static void prv_reminder_timer(void) {
                                       s_set_reminder.last_notification_day);
     minimed_sake_log_evt("set reminder notification");
   }
+
+  prv_backfill_recheck_tick(now);
 
   minimed_task_timer_start(TimerReminder, REMINDER_CHECK_SECS * 1000);
 }
