@@ -862,16 +862,11 @@ static bool prv_annunc_already_notified(uint16_t id) {
 }
 
 #ifdef CONFIG_MINIMED_DEBUG
-// What kinds of record a backfill read returned, to find the ones the graph does not use: a gap
-// in the SG samples may be filled by another type. The first records of the type that the pump
-// uses for its own backfill of the transmitter's data are logged whole.
+// What kinds of record a backfill read returned, to find the ones the graph does not use.
 #define BF_TYPES_MAX 12
-#define BF_TYPE_F00D 0xf00d
-#define BF_F00D_LOGS 6
 static uint16_t s_bf_type[BF_TYPES_MAX];
 static uint16_t s_bf_count[BF_TYPES_MAX];
 static uint8_t s_bf_types_n;
-static uint8_t s_bf_f00d_logged;
 
 static void prv_backfill_tally(uint8_t rec_len) {
   if (rec_len < 2)
@@ -889,15 +884,6 @@ static void prv_backfill_tally(uint8_t rec_len) {
   }
   if (s_bf_count[i] < UINT16_MAX)
     s_bf_count[i]++;
-  if (type == BF_TYPE_F00D && s_bf_f00d_logged < BF_F00D_LOGS) {
-    s_bf_f00d_logged++;
-    char hex[3 * 16 + 1];
-    uint8_t n = rec_len < 16 ? rec_len : 16;
-    for (uint8_t k = 0; k < n; k++) {
-      snprintf(hex + 3 * k, 4, "%02x ", s_hist[k]);
-    }
-    PBL_LOG_INFO("minimed: backfill f00d record: %s", hex);
-  }
 }
 
 static void prv_backfill_tally_log(void) {
@@ -910,7 +896,6 @@ static void prv_backfill_tally_log(void) {
   }
   PBL_LOG_INFO("minimed: backfill record types %s", line);
   s_bf_types_n = 0;
-  s_bf_f00d_logged = 0;
 }
 #endif
 
@@ -950,9 +935,17 @@ static void prv_backfill_record(uint8_t rec_len) {
       memmove(s_backfill_raw, s_backfill_raw + 1, (s_backfill_n - 1) * sizeof(s_backfill_raw[0]));
       s_backfill_n--;
     }
-    s_backfill_secs[s_backfill_n] = ev.secs;
-    s_backfill_mgdl[s_backfill_n] = (int16_t)ev.mgdl;
-    s_backfill_raw[s_backfill_n] = ev.sg;
+    // Keep the samples in time order: the pump writes late ones behind newer records
+    uint8_t at = s_backfill_n;
+    while (at > 0 && s_backfill_secs[at - 1] > ev.secs) {
+      s_backfill_secs[at] = s_backfill_secs[at - 1];
+      s_backfill_mgdl[at] = s_backfill_mgdl[at - 1];
+      s_backfill_raw[at] = s_backfill_raw[at - 1];
+      at--;
+    }
+    s_backfill_secs[at] = ev.secs;
+    s_backfill_mgdl[at] = (int16_t)ev.mgdl;
+    s_backfill_raw[at] = ev.sg;
     s_backfill_n++;
     return;
   }

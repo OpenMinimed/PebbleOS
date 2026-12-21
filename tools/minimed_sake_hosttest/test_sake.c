@@ -647,6 +647,18 @@ static void section_backfill(void) {
             bg_ev.secs == 829000000 + 0x00e5);
   check("a calibration record decodes as nothing",
         !minimed_history_decode(&bg_clk, cal346, sizeof(cal346), 50, 400, &bg_ev));
+  // Real SG records the pump wrote late, behind a newer Reference Time: their offset is negative.
+  static const uint8_t sg_late1[] = {0x0c, 0xf0, 0xca, 0x8c, 0x0a, 0x00, 0xc8, 0x0a,
+                                     0xed, 0xff, 0x52, 0x00, 0x1c, 0x07, 0xd5, 0xff};
+  static const uint8_t sg_late2[] = {0x0c, 0xf0, 0xd0, 0x8c, 0x0a, 0x00, 0xc8, 0x0a,
+                                     0xfc, 0xff, 0x58, 0x00, 0x49, 0x07, 0xd6, 0xff};
+  MinimedHistEvent late;
+  check("a late SG sample is timed before its Reference Time",
+        minimed_history_decode(&bg_clk, sg_late1, sizeof(sg_late1), 50, 400, &late) &&
+            late.kind == MinimedHistEventSg && late.mgdl == 82 && late.secs == 829000000 - 19 * 60);
+  check("the newest late SG sample is 4 minutes before it",
+        minimed_history_decode(&bg_clk, sg_late2, sizeof(sg_late2), 50, 400, &late) &&
+            late.mgdl == 88 && late.secs == 829000000 - 4 * 60);
   // Real insulin records from a pump's event log.
   static const uint8_t micro1[] = {0x01, 0xf0, 0xac, 0x4d, 0x0b, 0x00, 0x1d,
                                    0x06, 0x5e, 0x7d, 0x00, 0x00, 0xfd};

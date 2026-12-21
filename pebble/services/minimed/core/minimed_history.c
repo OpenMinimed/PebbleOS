@@ -25,6 +25,9 @@
 // Time offset(2) + BG value(2), an SFLOAT in kg/L.
 #define BG_READING_MIN_LEN (REC_HEADER_LEN + 4)
 
+// How far before its Reference Time a sample may sit: late samples, see minimed_history_decode
+#define MAX_LATE_SG_MIN (24 * 60)
+
 // Anything from here up is a code, not a glucose value (real values are at most 400 mg/dL).
 #define SG_SPECIAL_MIN 0x0300
 
@@ -239,7 +242,9 @@ bool minimed_history_decode(MinimedHistClock *clk, const uint8_t *rec, uint16_t 
   MinimedHistBgReading bg;
   MinimedHistInsulin ins;
   if (minimed_history_parse_sg(rec, len, &sg)) {
-    if (sg.offset_min < 0)
+    // The pump writes the samples it gets late, after the transmitter was out of range, behind
+    // a newer Reference Time: their offset is then negative (seen as far as 43 min).
+    if (sg.offset_min < -MAX_LATE_SG_MIN)
       return false;
     out->kind = MinimedHistEventSg;
     out->seq = sg.seq;

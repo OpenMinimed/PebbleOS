@@ -28,6 +28,10 @@ The watchface plots a history of glucose. After a boot, or after a gap in the pu
 reads the missing readings from the pump history (the **backfill**). The graph is therefore
 complete again within a short time, without anything stored on the watch.
 
+The pump writes a reading it got late, after the transmitter was out of range, behind newer
+records, and times it before the reference time they follow. The backfill reads those too and puts
+every sample in time order.
+
 A gap in what the pump log returned can be filled by the pump afterwards: when the transmitter has
 been out of range, it hands its stored readings to the pump once the signal is back. For a gap that
 is less than three hours old, the watch reads the log again, up to four times, ten minutes apart,
