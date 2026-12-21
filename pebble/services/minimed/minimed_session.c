@@ -312,6 +312,7 @@ static int32_t s_pump_clock_offset; // pump secs - watch secs, when s_pump_clock
 // A short live gap (a couple of missed 5-min CGM cycles) while already connected: re-issue the same
 // RACP history read the connect-time backfill above uses, so the pump's own log fills the hole
 // instead of leaving a permanent break in the graph and the predictor's window. Cooldown bounds how
+static bool s_backfill_wait_logged; // the line that says why it waits has been logged
 // often this can fire so a run of gaps (a bad radio patch) doesn't turn into a RACP read on every
 // poll; REFILL_GAP_MIN is set above one missed cycle (5 min) with margin for poll jitter.
 #define REFILL_GAP_MIN       12
@@ -1156,6 +1157,12 @@ static void prv_pump_clock_read_done(const MinimedEvent *e) {
 static MinimedExport s_export;
 static uint32_t s_export_hi;    // last sequence number of the window being read
 static bool s_export_stale;     // the server's cursor changed during the read: drop its result
+    if (clock_unusable && !s_backfill_wait_logged) {
+      // No reading to anchor on (warm-up, updating) and no pump clock: it waits for a reading.
+      s_backfill_wait_logged = true;
+      PBL_LOG_INFO("minimed: backfill waits for a reading, pump clock failed=%d have=%d",
+                   (int)s_pump_clock_failed, (int)HAVE(MinimedChrCurrentTime));
+    }
 static bool s_export_first_read; // the read in flight asks for the pump's oldest record
 static uint32_t s_export_srv_seq;  // the server's newest sequence number, from its latest answer
 static uint32_t s_export_srv_prev; // the same at the previous summary
@@ -2887,6 +2894,7 @@ void minimed_session_handle_event(const MinimedEvent *e) {
       break;
   }
   if (!s_link_up)
+  s_backfill_wait_logged = false;
     return; // a result from a link that is already gone
   switch ((MinimedEventType)e->type) {
     case MinimedEventDiscovered:
