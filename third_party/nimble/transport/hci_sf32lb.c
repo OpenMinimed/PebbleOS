@@ -180,6 +180,33 @@ static volatile uint32_t s_rx_pending;
 // Doorbell counters and times (ms uptime), read by pbl_hci_sf32lb_dump_state() after a failure
 static volatile uint32_t s_tx_kicks, s_tx_dones, s_rx_kicks, s_last_tx_ms, s_last_rx_ms;
 
+/* The last packets either way, kept for a post-mortem: when the controller stops answering, the
+ * last command it took and the last event it sent tell where it stopped. In RAM, so a core dump
+ * holds them (s_hist), and dump_state() logs them.
+ */
+#define HIST_N 16U
+
+struct hist_entry {
+  uint32_t ms;    // uptime
+  uint16_t code;  // command opcode, event code, or ACL handle
+  uint16_t extra; // opcode a command event answers, LE subevent, or the length of an ACL packet
+  char kind;      // 'c' command out, 'a' ACL out, 'e' event in, 'A' ACL in
+};
+
+static struct hist_entry s_hist[HIST_N];
+static volatile uint32_t s_hist_n;
+
+static void prv_hist_add(char kind, uint16_t code, uint16_t extra) {
+  pbl_irq_lock();
+  struct hist_entry *e = &s_hist[s_hist_n % HIST_N];
+  e->ms = (uint32_t)pbl_uptime_ms();
+  e->code = code;
+  e->extra = extra;
+  e->kind = kind;
+  s_hist_n++;
+  pbl_irq_unlock();
+}
+
 static inline volatile struct ring *prv_tx(void) {
   return (volatile struct ring *)pbl_rproc_sf32lb_get_ipc_mem(BT_CONTROLLER)->base;
 }
@@ -424,6 +451,18 @@ static const struct pbl_mbox_client s_mbox_cl = {
   .tx_done = prv_mbox_tx_done,
 };
 
+// The last packets, newest first
+static void prv_hist_dump(uint32_t now) {
+  const uint32_t n = s_hist_n;
+
+  for (uint32_t i = 0U; i < HIST_N && i < n; i++) {
+    const struct hist_entry *e = &s_hist[(n - 1U - i) % HIST_N];
+
+    PBL_LOG_ERR("hci: -%lu ms %c %04x %04x", (unsigned long)(now - e->ms), e->kind,
+                (unsigned)e->code, (unsigned)e->extra);
+  }
+}
+
 void pbl_hci_sf32lb_dump_state(void) {
   volatile struct ring *tx = prv_tx();
   volatile struct ring *rx = prv_rx();
@@ -438,6 +477,23 @@ void pbl_hci_sf32lb_dump_state(void) {
               (unsigned long)s_tx_dones, (unsigned long)s_rx_kicks);
   PBL_LOG_ERR("hci: last tx %lu ms ago, last rx %lu ms ago", (unsigned long)(now - s_last_tx_ms),
               (unsigned long)(now - s_last_rx_ms));
+
+  struct pbl_rproc_sf32lb_regs regs;
+  pbl_rproc_sf32lb_read_regs(BT_CONTROLLER, &regs);
+  PBL_LOG_ERR("hci: issr %08lx, tx mbox ier %08lx itr %08lx isr %08lx misr %08lx",
+              (unsigned long)regs.issr, (unsigned long)regs.tx_mbox[0],
+              (unsigned long)regs.tx_mbox[1], (unsigned long)regs.tx_mbox[2],
+              (unsigned long)regs.tx_mbox[3]);
+  if (regs.lpsys_valid) {
+    PBL_LOG_ERR("hci: rx mbox ier %08lx itr %08lx isr %08lx misr %08lx",
+                (unsigned long)regs.rx_mbox[0], (unsigned long)regs.rx_mbox[1],
+                (unsigned long)regs.rx_mbox[2], (unsigned long)regs.rx_mbox[3]);
+    PBL_LOG_ERR("hci: lpsys pmr %08lx slp_ctrl %08lx anacr %08lx", (unsigned long)regs.lp_pmr,
+                (unsigned long)regs.lp_slp_ctrl, (unsigned long)regs.lp_anacr);
+  } else {
+    PBL_LOG_ERR("hci: lpsys asleep, its registers are not read");
+  }
+  prv_hist_dump(now);
 }
 
 // Nothing of a packet is written until all of it fits: one that times out half written would
@@ -499,6 +555,14 @@ static int prv_hci_frame_cb(uint8_t pkt_type, void *data) {
       cmd_complete = (void *)ev->data;
 
       if (ev->opcode == BLE_HCI_EVCODE_COMMAND_COMPLETE) {
+        prv_hist_add('e', ev->opcode, cmd_complete->opcode);
+      } else if (ev->opcode == BLE_HCI_EVCODE_COMMAND_STATUS && ev->length >= 4U) {
+        prv_hist_add('e', ev->opcode, (uint16_t)(ev->data[2] | (ev->data[3] << 8)));
+      } else {
+        prv_hist_add('e', ev->opcode, ev->length > 0U ? ev->data[0] : 0U);
+      }
+
+      if (ev->opcode == BLE_HCI_EVCODE_COMMAND_COMPLETE) {
         PBL_LOG_DBG("CMD complete %x", cmd_complete->opcode);
         // NOTE: do not confuse NimBLE with SF32LB52 vendor specific command
         if (cmd_complete->opcode == BLE_HCI_EXT_SF32LB52_BLE_READY) {
@@ -508,6 +572,12 @@ static int prv_hci_frame_cb(uint8_t pkt_type, void *data) {
 
       return ble_transport_to_hs_evt(data);
     case HCI_H4_ACL:
+      if (((struct os_mbuf *)data)->om_len >= 2U) {
+        const uint8_t *hdr = ((struct os_mbuf *)data)->om_data;
+
+        prv_hist_add('A', (uint16_t)(((hdr[1] << 8) | hdr[0]) & 0x0fffU),
+                     (uint16_t)OS_MBUF_PKTLEN((struct os_mbuf *)data));
+      }
       return ble_transport_to_hs_acl(data);
     default:
       pbl_panic();
@@ -638,6 +708,10 @@ static int prv_write_mbuf(uint8_t h4_type, struct os_mbuf *om) {
 
   ret = prv_tx_begin(1U + OS_MBUF_PKTLEN(om), h4_type == HCI_H4_ACL ? "ACL" : "ISO");
   if (ret == 0) {
+    if (h4_type == HCI_H4_ACL && om->om_len >= 2U) {
+      prv_hist_add('a', (uint16_t)(((om->om_data[1] << 8) | om->om_data[0]) & 0x0fffU),
+                   (uint16_t)OS_MBUF_PKTLEN(om));
+    }
     prv_tx_put(&h4_type, 1U);
     for (struct os_mbuf *x = om; x != NULL; x = SLIST_NEXT(x, om_next)) {
       prv_tx_put(x->om_data, x->om_len);
@@ -658,6 +732,7 @@ int ble_transport_to_ll_cmd_impl(void *buf) {
 
   ret = prv_tx_begin(1U + sizeof(*cmd) + cmd->length, "CMD");
   if (ret == 0) {
+    prv_hist_add('c', cmd->opcode, cmd->length);
     prv_tx_put(&h4_cmd, 1U);
     prv_tx_put(cmd, sizeof(*cmd) + cmd->length);
     prv_tx_end();

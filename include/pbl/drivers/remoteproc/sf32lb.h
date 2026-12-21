@@ -143,6 +143,31 @@ const struct pbl_mbox_chan *pbl_rproc_sf32lb_get_tx_chan(const struct pbl_rproc 
  */
 const struct pbl_mbox_chan *pbl_rproc_sf32lb_get_rx_chan(const struct pbl_rproc *rproc);
 
+/** @brief Hardware state around the LCPU, for a post-mortem. */
+struct pbl_rproc_sf32lb_regs {
+  /** HPSYS_AON ISSR: wake request and the active flags of the two systems. */
+  uint32_t issr;
+  /** Mailbox of the doorbell to the LCPU: enable, trigger, raw status, masked status. */
+  uint32_t tx_mbox[4];
+  /** True when the registers below were read: only an awake LPSYS is read, and it is not woken. */
+  bool lpsys_valid;
+  /** Mailbox of the doorbell from the LCPU, as above. */
+  uint32_t rx_mbox[4];
+  /** LPSYS_AON power mode, sleep control and analog control. */
+  uint32_t lp_pmr, lp_slp_ctrl, lp_anacr;
+};
+
+/**
+ * @brief Read the registers that tell what the LCPU hardware is doing.
+ *
+ * Does not wake the LCPU, so it is safe in a failure path: what is behind an LPSYS that is asleep
+ * is left out.
+ *
+ * @param rproc LCPU.
+ * @param out Registers.
+ */
+void pbl_rproc_sf32lb_read_regs(const struct pbl_rproc *rproc, struct pbl_rproc_sf32lb_regs *out);
+
 /** @cond INTERNAL_HIDDEN */
 extern const struct pbl_rproc_ops pbl_rproc_sf32lb_ops;
 int pbl_rproc_sf32lb_init(const struct pbl_device *dev);

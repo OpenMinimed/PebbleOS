@@ -87,6 +87,15 @@ static void prv_clear_tx(const struct pbl_mbox_controller *ctrl, uint8_t idx) {
   }
 }
 
+void pbl_mbox_sf32lb_read_regs(const struct pbl_mbox_controller *ctrl, uint32_t out[4]) {
+  const struct pbl_mbox_sf32lb *mbox = prv_mbox(ctrl);
+
+  out[0] = pbl_readl(mbox->base + SF32LB52_MAILBOX_C1IER_OFFSET);
+  out[1] = pbl_readl(mbox->base + SF32LB52_MAILBOX_C1ITR_OFFSET);
+  out[2] = pbl_readl(mbox->base + SF32LB52_MAILBOX_C1ISR_OFFSET);
+  out[3] = pbl_readl(mbox->base + SF32LB52_MAILBOX_C1MISR_OFFSET);
+}
+
 const struct pbl_mbox_controller_ops pbl_mbox_sf32lb_ops = {
   .xlate = prv_xlate,
   .startup = prv_startup,

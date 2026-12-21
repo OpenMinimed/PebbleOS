@@ -39,6 +39,14 @@ struct pbl_mbox_sf32lb {
   struct pbl_clk clk;
 };
 
+/**
+ * @brief Read the registers of a mailbox, for a post-mortem.
+ *
+ * @param ctrl Controller of a pbl_mbox_sf32lb.
+ * @param out Interrupt enable, trigger, raw status and masked status.
+ */
+void pbl_mbox_sf32lb_read_regs(const struct pbl_mbox_controller *ctrl, uint32_t out[4]);
+
 /** @cond INTERNAL_HIDDEN */
 extern const struct pbl_mbox_controller_ops pbl_mbox_sf32lb_ops;
 int pbl_mbox_sf32lb_init(const struct pbl_device *dev);

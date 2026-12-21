@@ -8,9 +8,11 @@
 #include <string.h>
 
 #include <pbl/devicetree.h>
+#include <pbl/drivers/mbox/sf32lb.h>
 #include <pbl/drivers/remoteproc/sf32lb.h>
 #include <pbl/kernel/delay.h>
 #include <pbl/kernel/irq.h>
+#include <pbl/kernel/mmio.h>
 #include <pbl/kernel/work.h>
 #include <pbl/util/bits.h>
 #include <pbl/util/misc.h>
@@ -18,6 +20,9 @@
 
 #include <lpsys.h>
 #ifndef CONFIG_SOC_SF32LB57
+#include <devicetree/regs.h>
+#include <hardware/sf32lb52_hpsys_aon.h>
+#include <hardware/sf32lb52_lpsys_aon.h>
 #include <revid.h>
 #endif
 
@@ -324,6 +329,27 @@ void pbl_rproc_sf32lb_coredump_prepare(void) {
   soc_sf32lb_lpsys_wake();
 }
 #endif
+
+void pbl_rproc_sf32lb_read_regs(const struct pbl_rproc *rproc, struct pbl_rproc_sf32lb_regs *out) {
+  memset(out, 0, sizeof(*out));
+#ifndef CONFIG_SOC_SF32LB57
+  const struct pbl_rproc_sf32lb *lcpu = prv_lcpu(rproc);
+
+  out->issr = pbl_readl(PBL_DT_REG_HPSYS_AON + SF32LB52_HPSYS_AON_ISSR_OFFSET);
+  pbl_mbox_sf32lb_read_regs(lcpu->tx_chan.ctrl, out->tx_mbox);
+
+  // The LPSYS side answers only while it is awake: a read of a sleeping one can hang
+  if ((out->issr & HPSYS_AON_ISSR_LP_ACTIVE) != 0U) {
+    pbl_mbox_sf32lb_read_regs(lcpu->rx_chan.ctrl, out->rx_mbox);
+    out->lp_pmr = pbl_readl(PBL_DT_REG_LPSYS_AON + SF32LB52_LPSYS_AON_PMR_OFFSET);
+    out->lp_slp_ctrl = pbl_readl(PBL_DT_REG_LPSYS_AON + SF32LB52_LPSYS_AON_SLP_CTRL_OFFSET);
+    out->lp_anacr = pbl_readl(PBL_DT_REG_LPSYS_AON + SF32LB52_LPSYS_AON_ANACR_OFFSET);
+    out->lpsys_valid = true;
+  }
+#else
+  (void)rproc;
+#endif
+}
 
 uintptr_t pbl_rproc_sf32lb_da(const struct pbl_rproc *rproc, uintptr_t pa) {
   const struct pbl_rproc_sf32lb *lcpu = prv_lcpu(rproc);
